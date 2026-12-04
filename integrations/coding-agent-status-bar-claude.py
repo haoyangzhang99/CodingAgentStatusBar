@@ -267,7 +267,10 @@ def is_ours(handler: object) -> bool:
 
 
 def our_command(argument: str) -> str:
-    return f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
+    # "|| true" keeps Claude Code working when Python can't even start the script (moved, deleted,
+    # or denied by macOS privacy protection): it exits 2 then, and a UserPromptSubmit or PreToolUse
+    # hook that exits 2 blocks your prompt or Claude's tool call.
+    return f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument} || true"
 
 
 def our_status_line() -> dict:

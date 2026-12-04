@@ -106,8 +106,10 @@ renaming it.
 ## Claude Code Hooks (`coding-agent-status-bar-claude.py`)
 
 A standalone script that works like the Codex one, run as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-claude.py <argument>`. Claude Code reports more
-than Codex, so its status files add `"question": true` while Claude waits for an answer:
+`<repo>/.venv/bin/python -I -S coding-agent-status-bar-claude.py <argument> || true`. The `|| true`
+matters: if Python can't start the script (moved, deleted, or denied by macOS privacy protection) it
+exits 2, and a `UserPromptSubmit` or `PreToolUse` hook that exits 2 blocks your prompt or Claude's
+tool call. Claude Code reports more than Codex, so its status files add `"question": true` while Claude waits for an answer:
 
 | Claude Code event | Argument | Status file |
 |---|---|---|
@@ -134,7 +136,7 @@ Hooks and backups from the app's previous name are handled as for Codex.
 ### Status Line (`statusline`)
 
 Claude Code gives subscription usage only to its status line command, so `install` also sets
-`"statusLine": {"type": "command", "command": "<python> -I -S <script> statusline"}`, unless the
+`"statusLine": {"type": "command", "command": "<python> -I -S <script> statusline || true"}`, unless the
 settings already have a status line that isn't ours; `uninstall` removes only ours. Claude Code
 runs it after each reply (in a terminal only; the desktop app's Code tab never runs status
 lines), passing `rate_limits.five_hour` and `rate_limits.seven_day`, each with
