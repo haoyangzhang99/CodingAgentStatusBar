@@ -279,13 +279,13 @@ class TestInstall:
         assert hooks["PreToolUse"][0] == self.EXISTING["hooks"]["PreToolUse"][0]
         ours = hooks["PreToolUse"][1]
         assert ours["matcher"] == "*"
-        assert ours["hooks"][0]["command"].endswith(f"-I -S {SCRIPT} pre")
+        assert ours["hooks"][0]["command"].endswith(f"-I -S {SCRIPT} pre || true")
         assert ours["hooks"][0]["timeout"] == 3
         assert "idle_prompt" in hooks["Notification"][0]["matcher"]
         assert "matcher" not in hooks["Stop"][0]
-        assert hooks["StopFailure"][0]["hooks"][0]["command"].endswith(" stop")
+        assert hooks["StopFailure"][0]["hooks"][0]["command"].endswith(" stop || true")
         assert settings["statusLine"]["type"] == "command"
-        assert settings["statusLine"]["command"].endswith(f"-I -S {SCRIPT} statusline")
+        assert settings["statusLine"]["command"].endswith(f"-I -S {SCRIPT} statusline || true")
         assert "Claude usage appears" in result.stdout
         assert stat.S_IMODE((home / ".claude/settings.json").stat().st_mode) == 0o600
         backup = home / ".claude/settings.json.bak-coding-agent-status-bar"
@@ -295,6 +295,21 @@ class TestInstall:
         result = run(home, "install")
         assert "up to date" in result.stdout
         assert (home / ".claude/settings.json").read_bytes() == before
+
+    def test_hooks_never_block_when_the_script_cannot_start(self, home, tmp_path):
+        # Python exits 2 when it can't open the script, and a hook that exits 2 blocks Claude Code.
+        run(home, "install")
+        for groups in self.read(home)["hooks"].values():
+            command = groups[0]["hooks"][0]["command"].replace(str(SCRIPT), str(tmp_path / "gone.py"))
+            result = subprocess.run(["/bin/sh", "-c", command], input="{}", capture_output=True, text=True)
+            assert result.returncode == 0 and result.stdout == ""
+
+    def test_updates_hooks_installed_without_the_guard(self, home):
+        old = {"type": "command", "command": f"{sys.executable} -I -S {SCRIPT} prompt", "timeout": 3}
+        self.write(home, {"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}})
+        assert "Added" in run(home, "install").stdout
+        commands = [h["command"] for g in self.read(home)["hooks"]["UserPromptSubmit"] for h in g["hooks"]]
+        assert commands == [f"{sys.executable} -I -S {SCRIPT} prompt || true"]
 
     # A moved folder, or hooks installed before the app was renamed from OpenCode Status Bar.
     @pytest.mark.parametrize("name", ["coding-agent-status-bar-claude.py", "opencode-status-bar-claude.py"])
@@ -356,6 +371,6 @@ class TestInstall:
         old = {"type": "command", "command": "python /old/opencode-status-bar-claude.py statusline"}
         self.write(home, {"statusLine": old})
         run(home, "install")
-        assert self.read(home)["statusLine"]["command"].endswith(f"{SCRIPT} statusline")
+        assert self.read(home)["statusLine"]["command"].endswith(f"{SCRIPT} statusline || true")
         run(home, "uninstall")
         assert self.read(home) == {}
