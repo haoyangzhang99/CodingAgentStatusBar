@@ -13,12 +13,13 @@ APPS = {
     "codex": (hooks.read_codex_state, "com.openai.codex"),
     "claude": (hooks.read_claude_state, "com.anthropic.claudefordesktop"),
     "cursor": (hooks.read_cursor_state, "com.todesktop.230313mzl4w4u92"),
+    "antigravity": (hooks.read_antigravity_state, "com.google.antigravity"),
 }
 
 
 @pytest.fixture(params=sorted(APPS))
 def app(request, tmp_path, monkeypatch):
-    """(status folder, reader, desktop app bundle ID) for Codex, Claude Code and Cursor."""
+    """(status folder, reader, desktop app bundle ID) for each app reported by hooks."""
     monkeypatch.setattr(hooks.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
     path = tmp_path / ".config/coding-agent-status-bar" / request.param
@@ -129,12 +130,14 @@ def test_apps_read_only_their_own_folder(tmp_path, monkeypatch):
     assert hooks.read_codex_state().running
     assert not hooks.read_claude_state().running
     assert not hooks.read_cursor_state().running
+    assert not hooks.read_antigravity_state().running
 
 
-def test_cursor_has_no_usage(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reader", [hooks.read_cursor_state, hooks.read_antigravity_state])
+def test_apps_without_usage(tmp_path, monkeypatch, reader):
     monkeypatch.setattr(hooks.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: True)
-    state = hooks.read_cursor_state()
+    state = reader()
     assert state.running and state.usage is None
 
 

@@ -157,6 +157,7 @@ def mock_dependencies():
     mock_read_codex = MagicMock(return_value=HookState())
     mock_read_claude = MagicMock(return_value=HookState())
     mock_read_cursor = MagicMock(return_value=HookState())
+    mock_read_antigravity = MagicMock(return_value=HookState())
 
     # Patch at SOURCE level (where functions are defined)
     # Then reload the app module so imports resolve to mocks
@@ -166,6 +167,10 @@ def mock_dependencies():
         patch("coding_agent_status_bar.core.monitor.hooks.read_codex_state", mock_read_codex),
         patch("coding_agent_status_bar.core.monitor.hooks.read_claude_state", mock_read_claude),
         patch("coding_agent_status_bar.core.monitor.hooks.read_cursor_state", mock_read_cursor),
+        patch(
+            "coding_agent_status_bar.core.monitor.hooks.read_antigravity_state",
+            mock_read_antigravity,
+        ),
         patch("coding_agent_status_bar.utils.logger.info", mock_info),
         patch("coding_agent_status_bar.utils.logger.error", mock_error),
         patch("coding_agent_status_bar.utils.logger.debug", mock_debug),
@@ -192,6 +197,7 @@ def mock_dependencies():
             "read_codex": mock_read_codex,
             "read_claude": mock_read_claude,
             "read_cursor": mock_read_cursor,
+            "read_antigravity": mock_read_antigravity,
             "info": mock_info,
             "error": mock_error,
             "debug": mock_debug,
@@ -430,12 +436,30 @@ class TestBuildMenu:
             app._open_cursor(None)
         log_error.assert_called_once()
 
-    def test_codex_claude_and_cursor_sections_follow_opencode_rows(self, mock_dependencies):
+    def test_show_antigravity_is_fifth_and_launches_antigravity(self, mock_dependencies):
+        app = create_app_with_mocks(mock_dependencies)
+        assert app.menu[4].title == "Show Antigravity"
+        app._build_menu()
+        assert app.menu[4] is app._open_antigravity_item
+        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
+            app.menu[4].callback(None)
+        run.assert_called_once_with(
+            ["/usr/bin/open", "-b", "com.google.antigravity"],
+            check=True, capture_output=True, timeout=5,
+        )
+        with patch("coding_agent_status_bar.app.handlers.subprocess.run",
+                   side_effect=OSError("Unavailable")), \
+             patch("coding_agent_status_bar.app.handlers.error") as log_error:
+            app._open_antigravity(None)
+        log_error.assert_called_once()
+
+    def test_hook_app_sections_follow_opencode_rows(self, mock_dependencies):
         opencode_row = MockMenuItem("OpenCode session")
         rows = {
             "Codex": [MockMenuItem("Codex"), MockMenuItem("project")],
             "Claude Code": [MockMenuItem("Claude Code"), MockMenuItem("other")],
             "Cursor": [MockMenuItem("Cursor"), MockMenuItem("third")],
+            "Antigravity": [MockMenuItem("Antigravity"), MockMenuItem("fourth")],
         }
         builder = mock_dependencies["builder_instance"]
         builder.build_dynamic_items.return_value = [opencode_row]
@@ -448,12 +472,13 @@ class TestBuildMenu:
             ((app._codex, "Codex"), {"on_select": app._open_codex}),
             ((app._claude, "Claude Code"), {"on_select": app._open_claude}),
             ((app._cursor, "Cursor"), {"on_select": app._open_cursor}),
+            ((app._antigravity, "Antigravity"), {"on_select": app._open_antigravity}),
         ]
         assert cast(MockMenu, app.menu)._items == [
             app._open_opencode_item, app._open_codex_item, app._open_claude_item,
-            app._open_cursor_item, None, opencode_row, None, *rows["Codex"],
-            None, *rows["Claude Code"], None, *rows["Cursor"],
-            None, app._refresh_item, app._settings_item, None, app._quit_item,
+            app._open_cursor_item, app._open_antigravity_item, None, opencode_row, None,
+            *rows["Codex"], None, *rows["Claude Code"], None, *rows["Cursor"],
+            None, *rows["Antigravity"], None, app._refresh_item, app._settings_item, None, app._quit_item,
         ]
 
     def test_build_menu_full(self, mock_dependencies):
@@ -479,7 +504,8 @@ class TestBuildMenu:
         assert menu._clear_called  # Direct boolean assertion
         assert menu._items == [
             app._open_opencode_item, app._open_codex_item, app._open_claude_item,
-            app._open_cursor_item, None, mock_item1, mock_item2, None, app._refresh_item,
+            app._open_cursor_item, app._open_antigravity_item, None, mock_item1, mock_item2,
+            None, app._refresh_item,
             app._settings_item, None, app._quit_item,
         ]
 
@@ -1041,7 +1067,8 @@ class TestSettings:
         app._codex = usage_app(weekly(50))
         app._settings = {
             **app._settings, "show_opencode": False, "show_codex": False,
-            "show_claude": False, "show_cursor": False, "opencode": False, "codex": False,
+            "show_claude": False, "show_cursor": False, "show_antigravity": False,
+            "opencode": False, "codex": False,
             "refresh": False,
         }
         app._build_menu()
@@ -1152,7 +1179,7 @@ class TestMonitorLoop:
     """Tests for StatusBarApp._run_monitor_loop"""
 
     @staticmethod
-    def _run(app, results, codex=None, claude=None, cursor=None):
+    def _run(app, results, codex=None, claude=None, cursor=None, antigravity=None):
         """Run the loop over a scripted sequence of states or exceptions."""
         from coding_agent_status_bar.core.models import HookState
 
@@ -1160,6 +1187,7 @@ class TestMonitorLoop:
         codex_remaining = list(codex or [HookState()] * len(remaining))
         claude_remaining = list(claude or [HookState()] * len(remaining))
         cursor_remaining = list(cursor or [HookState()] * len(remaining))
+        antigravity_remaining = list(antigravity or [HookState()] * len(remaining))
         refreshes = []
 
         def read():
@@ -1182,6 +1210,8 @@ class TestMonitorLoop:
                   side_effect=lambda: claude_remaining.pop(0)),
             patch("coding_agent_status_bar.app.core.read_cursor_state",
                   side_effect=lambda: cursor_remaining.pop(0)),
+            patch("coding_agent_status_bar.app.core.read_antigravity_state",
+                  side_effect=lambda: antigravity_remaining.pop(0)),
             patch("coding_agent_status_bar.app.core.time.sleep", side_effect=sleep),
         ):
             app._running = True
@@ -1226,9 +1256,9 @@ class TestMonitorLoop:
         ]
         assert changes == [
             "Status changed: OpenCode working (OpenCode sessions: 1, Codex sessions: 0, "
-            "Claude Code sessions: 0, Cursor sessions: 0, working: 1, needing attention: 0)",
+            "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 0, working: 1, needing attention: 0)",
             "Status changed: Done (OpenCode sessions: 1, Codex sessions: 0, "
-            "Claude Code sessions: 0, Cursor sessions: 0, working: 0, needing attention: 0)",
+            "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 0, working: 0, needing attention: 0)",
         ]
         # Nothing identifying a session is written to the log.
         logged = str(mock_dependencies["info"].call_args_list)
@@ -1261,17 +1291,26 @@ class TestMonitorLoop:
         ]
         assert changes == [
             "Status changed: OpenCode working (OpenCode sessions: 1, Codex sessions: 0, "
-            "Claude Code sessions: 0, Cursor sessions: 0, working: 1, needing attention: 0)",
+            "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 0, working: 1, needing attention: 0)",
             "Status changed: 2 working (OpenCode sessions: 1, Codex sessions: 1, "
-            "Claude Code sessions: 0, Cursor sessions: 0, working: 2, needing attention: 0)",
+            "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 0, working: 2, needing attention: 0)",
             "Status changed: 2 working (OpenCode sessions: 1, Codex sessions: 0, "
-            "Claude Code sessions: 1, Cursor sessions: 0, working: 2, needing attention: 0)",
+            "Claude Code sessions: 1, Cursor sessions: 0, Antigravity sessions: 0, working: 2, needing attention: 0)",
             "Status changed: Awaiting answer (OpenCode sessions: 1, Codex sessions: 0, "
-            "Claude Code sessions: 1, Cursor sessions: 0, working: 2, needing attention: 1)",
+            "Claude Code sessions: 1, Cursor sessions: 0, Antigravity sessions: 0, working: 2, needing attention: 1)",
             "Status changed: 2 working (OpenCode sessions: 1, Codex sessions: 0, "
-            "Claude Code sessions: 0, Cursor sessions: 1, working: 2, needing attention: 0)",
+            "Claude Code sessions: 0, Cursor sessions: 1, Antigravity sessions: 0, working: 2, needing attention: 0)",
         ]
         assert "/work/project" not in str(mock_dependencies["info"].call_args_list)
+
+        # Antigravity counts like the others, and can wait for an answer.
+        self._run(app, [self._state("IDLE", 7)], antigravity=[busy(question=True)])
+        assert app._antigravity is not None and app._antigravity.sessions
+        assert mock_dependencies["info"].call_args_list[-2].args[0] == (
+            "Status changed: Awaiting answer (OpenCode sessions: 1, Codex sessions: 0, "
+            "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 1, working: 1, "
+            "needing attention: 1)"
+        )
 
     def test_title_change_redraws_menu_without_logging(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)

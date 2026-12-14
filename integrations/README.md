@@ -1,7 +1,7 @@
 # Integration Details
 
-Two pieces connect the OpenCode desktop app to the menu bar, and Codex, Claude Code and Cursor
-hooks add those apps' status. `install.sh` builds and installs all five.
+Two pieces connect the OpenCode desktop app to the menu bar, and Codex, Claude Code, Cursor and
+Antigravity hooks add those apps' status. `install.sh` builds and installs all six.
 
 ## Status Plugin (`coding-agent-status-bar.js`)
 
@@ -193,12 +193,47 @@ ignores an event when its JSON has `cursor_version` or `CURSOR_VERSION` is set (
 for hooks, not in its terminal), so Cursor chats aren't counted as Claude Code sessions, while
 Claude Code started in Cursor's terminal still is.
 
+## Antigravity Hooks (`coding-agent-status-bar-antigravity.py`)
+
+A standalone script like the Cursor one, run as
+`<repo>/.venv/bin/python -I -S coding-agent-status-bar-antigravity.py <argument> || printf ...`
+from a hook named `coding-agent-status-bar` in Antigravity's global `~/.gemini/config/hooks.json`.
+The Antigravity app, its IDE and its CLI all run the hooks in that file:
+
+| Antigravity event | Argument | Status file |
+|---|---|---|
+| `SessionStart` | `start` | Opens the app; writes `ready` unless this Antigravity process already wrote a status |
+| `PreInvocation` (before each model call) | `turn` | `busy`, keeping a pending question |
+| `PreToolUse` for `ask_question` | `ask` | `busy`, waiting for an answer |
+| `PostToolUse` for `ask_question` | `answered` | `busy`, question cleared |
+| `Stop` | `stop` | `idle`, or `busy` while `fullyIdle` is `false` (background tasks still run) |
+
+Antigravity reads every hook's answer from its output, so the script always exits 0 and prints
+`{}`, which changes nothing. `PreToolUse` answers need a decision, so for `ask_question` it prints
+`{"decision": "allow"}`; that tool never asks for approval, so this changes nothing either. If
+Python can't start the script, the `printf` after `||` gives the same answer. The tool hooks match
+only `ask_question`, so other tool calls don't wait for this script, and it never answers for a
+tool that may need your approval. Each conversation writes
+`~/.config/coding-agent-status-bar/antigravity/<conversation id>.json` in the Claude Code format;
+`permission` is always `false` because Antigravity sends no event while it waits for an approval.
+`directory` is the conversation's first workspace folder, or `cwd` without one. Events from a
+subagent, whose `rootConversationId` differs from its `conversationId` (Antigravity 2.38 and
+later), are skipped: its conversation already shows as working. Antigravity sends no event when a
+conversation ends, so files untouched for a day are removed at the next session start.
+
+`hooks.json` maps hook names to events: tool events take `{"matcher": ..., "hooks": [...]}`
+groups, and the others a plain list of handlers. `install` adds or replaces the
+`coding-agent-status-bar` entry (and any other entry running this script, such as one from a moved
+folder), with a 5-second timeout, and backs the file up once to
+`hooks.json.bak-coding-agent-status-bar`. Antigravity loads it when it starts. `uninstall` removes
+only that entry. Both refuse to rewrite a file they can't parse.
+
 ## Menu Bar App
 
-`src/coding_agent_status_bar/core/monitor/hooks.py` reads the Codex, Claude Code and Cursor status
-files. It skips malformed files and files whose process has exited. Each app counts as running
-while its desktop app (`com.openai.codex`, `com.anthropic.claudefordesktop`,
-`com.todesktop.230313mzl4w4u92`) is open or any of its status files has a live process. Idle sessions are listed for 60 seconds, `ready` sessions aren't listed,
+`src/coding_agent_status_bar/core/monitor/hooks.py` reads the Codex, Claude Code, Cursor and
+Antigravity status files. It skips malformed files and files whose process has exited. Each app
+counts as running while its desktop app (`com.openai.codex`, `com.anthropic.claudefordesktop`,
+`com.todesktop.230313mzl4w4u92`, `com.google.antigravity`) is open or any of its status files has a live process. Idle sessions are listed for 60 seconds, `ready` sessions aren't listed,
 and a `busy` session without an event for 15 minutes counts as idle unless it's waiting for an
 approval or an answer.
 

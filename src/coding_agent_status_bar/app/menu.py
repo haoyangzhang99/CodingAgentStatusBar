@@ -24,6 +24,7 @@ class MenuMixin:
     _codex: Optional[HookState]
     _claude: Optional[HookState]
     _cursor: Optional[HookState]
+    _antigravity: Optional[HookState]
     _settings: dict[str, bool]
     _state_lock: threading.Lock
     _menu_builder: MenuBuilder
@@ -33,6 +34,7 @@ class MenuMixin:
     _open_codex_item: rumps.MenuItem
     _open_claude_item: rumps.MenuItem
     _open_cursor_item: rumps.MenuItem
+    _open_antigravity_item: rumps.MenuItem
     _refresh_item: rumps.MenuItem
     _settings_item: rumps.MenuItem
     _quit_item: rumps.MenuItem
@@ -43,6 +45,7 @@ class MenuMixin:
     def _open_codex(self, _): ...
     def _open_claude(self, _): ...
     def _open_cursor(self, _): ...
+    def _open_antigravity(self, _): ...
     def _open_settings(self, _): ...
 
     def _build_static_menu(self):
@@ -53,6 +56,9 @@ class MenuMixin:
         self._open_codex_item = rumps.MenuItem("Show Codex", callback=self._open_codex)
         self._open_claude_item = rumps.MenuItem("Show Claude", callback=self._open_claude)
         self._open_cursor_item = rumps.MenuItem("Show Cursor", callback=self._open_cursor)
+        self._open_antigravity_item = rumps.MenuItem(
+            "Show Antigravity", callback=self._open_antigravity
+        )
         self._refresh_item = rumps.MenuItem("Refresh", callback=self._on_refresh)
         set_menu_symbol(self._refresh_item, "arrow.clockwise")
         self._settings_item = rumps.MenuItem("Settings...", callback=self._open_settings)
@@ -77,6 +83,7 @@ class MenuMixin:
                 (self._open_codex_item, "show_codex"),
                 (self._open_claude_item, "show_claude"),
                 (self._open_cursor_item, "show_cursor"),
+                (self._open_antigravity_item, "show_antigravity"),
             )
             if settings[key]
         ]
@@ -93,9 +100,12 @@ class MenuMixin:
             codex = self._codex
             claude = self._claude
             cursor = self._cursor
+            antigravity = self._antigravity
             settings = self._settings
 
-        state, codex, claude, cursor = visible_states(settings, state, codex, claude, cursor)
+        state, codex, claude, cursor, antigravity = visible_states(
+            settings, state, codex, claude, cursor, antigravity
+        )
 
         # Clicking a session row brings its app to the front. An app turned off in Settings
         # has no section.
@@ -107,6 +117,9 @@ class MenuMixin:
                 claude, "Claude Code", on_select=self._open_claude
             ),
             self._menu_builder.build_hook_items(cursor, "Cursor", on_select=self._open_cursor),
+            self._menu_builder.build_hook_items(
+                antigravity, "Antigravity", on_select=self._open_antigravity
+            ),
         ]
 
         # Rebuild complete menu (rumps.App.menu has .add()/.clear() but no type stubs)

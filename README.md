@@ -3,19 +3,21 @@
 # Coding Agent Status Bar
 
 A small macOS menu bar item that shows what the [OpenCode](https://opencode.ai) desktop app,
-and optionally Codex, Claude Code and Cursor, are doing.
+and optionally Codex, Claude Code, Cursor and Antigravity, are doing.
 Check it while you work in other apps to see whether your agents are still working, have finished,
 or are waiting for you to approve something or answer a question.
 
 This is a fork of [OpenClaudeAgent/opencode-monitor](https://github.com/OpenClaudeAgent/opencode-monitor)
 (MIT licensed, now archived), first published as OpenCode Status Bar. It is a community project,
-not an official OpenCode, OpenAI, Anthropic or Cursor product.
+not an official OpenCode, OpenAI, Anthropic, Cursor or Google product.
 
 ## What You'll See
 
 The menu bar shows an icon and a short status, combined across OpenCode,
 [Codex](https://github.com/openai/codex) and [Claude Code](https://code.claude.com) (each in its
-desktop app or a terminal session), and the agent in [Cursor](https://cursor.com). The icon turns yellow only when any of them needs you;
+desktop app or a terminal session), the agent in [Cursor](https://cursor.com), and
+[Antigravity](https://antigravity.google) (its app, IDE or CLI). The icon turns yellow only when
+any of them needs you;
 otherwise the icon and text follow your menu bar's light or dark appearance, like other menu bar
 items.
 
@@ -25,26 +27,26 @@ items.
 | `2 working`, `3 working`, ... | Terminal | Several sessions are working, added up across all apps |
 | `Done` | Checkmark | A session finished within the last minute, and nothing is working |
 | `Awaiting approval` | Hand (yellow) | An app is waiting for you to approve a request |
-| `Awaiting answer` | Question mark (yellow) | OpenCode or Claude Code asked you a question |
+| `Awaiting answer` | Question mark (yellow) | OpenCode, Claude Code or Antigravity asked you a question |
 | `Needs attention` | Exclamation mark (yellow) | An approval and a question are both pending |
 | `Codex: 8% left` | Gauge (yellow) | A subscription limit is nearly used up, until you open the menu |
 | `Agents idle` | Terminal | At least one app is running, with no recent activity |
 | `Agents offline` | Terminal | None is running (OpenCode counts only once it has loaded the plugin) |
 
 Approvals and questions come first, then a low-usage reminder, then working, then done, then
-idle. Counts are sessions (conversations), not sub-agents or open windows. Codex, Claude Code and
-Cursor count as running while their desktop app is open, even if you only use the Claude app for
-chat. Cursor can show working and done, but not approvals or questions (see
-[Limitations](#limitations)).
+idle. Counts are sessions (conversations), not sub-agents or open windows. Codex, Claude Code,
+Cursor and Antigravity count as running while their desktop app is open, even if you only use the
+Claude app for chat. Cursor can show working and done, but not approvals or questions, and
+Antigravity can show questions but not approvals (see [Limitations](#limitations)).
 
-Click the item for a dropdown with **Show OpenCode**, **Show Codex**, **Show Claude** and **Show
-Cursor** (each brings that app to the front, or opens it), an **OpenCode**, a **Codex**, a
-**Claude Code** and a **Cursor** section listing each recent session and what it's waiting for,
-**Refresh**, **Settings...**, and **Quit**. The Codex, Claude Code and Cursor sections appear only
-while those apps run.
+Click the item for a dropdown with **Show OpenCode**, **Show Codex**, **Show Claude**, **Show
+Cursor** and **Show Antigravity** (each brings that app to the front, or opens it), an
+**OpenCode**, a **Codex**, a **Claude Code**, a **Cursor** and an **Antigravity** section listing
+each recent session and what it's waiting for, **Refresh**, **Settings...**, and **Quit**. The
+Codex, Claude Code, Cursor and Antigravity sections appear only while those apps run.
 
 **Settings...** opens a window with a switch for each part of the dropdown: the OpenCode, Codex,
-Claude Code and Cursor sections, Codex and Claude Code usage, and the Show and Refresh buttons. Turning
+Claude Code, Cursor and Antigravity sections, Codex and Claude Code usage, and the Show and Refresh buttons. Turning
 off an app also leaves it out of the menu bar status, and turning off its usage also turns off
 its low-usage reminder. Changes apply right away and are kept across restarts.
 
@@ -97,7 +99,7 @@ defaults read /Applications/OpenCode.app/Contents/Info.plist CFBundleShortVersio
 ```
 
 With the wrong version, OpenCode's sessions never appear: the menu bar stays on `Agents offline`
-(or `Agents idle` while Codex, Claude Code or Cursor runs), and the dropdown shows `No OpenCode instances`.
+(or `Agents idle` while Codex, Claude Code, Cursor or Antigravity runs), and the dropdown shows `No OpenCode instances`.
 
 The `opencode-v1` branch is the last release that supports OpenCode 1, and new features are only
 added to `main`.
@@ -146,7 +148,11 @@ The installer:
 6. If Cursor is installed, adds hooks to `~/.cursor/hooks.json` that run
    `integrations/coding-agent-status-bar-cursor.py` from this folder. Your other hooks are left as
    they are, and the original file is backed up once to `hooks.json.bak-coding-agent-status-bar`.
-7. Opens the app.
+7. If Antigravity is installed, adds a hook named `coding-agent-status-bar` to
+   `~/.gemini/config/hooks.json` that runs `integrations/coding-agent-status-bar-antigravity.py`
+   from this folder. Your other hooks are left as they are, and the original file is backed up
+   once to `hooks.json.bak-coding-agent-status-bar`.
+8. Opens the app.
 
 Then **fully quit OpenCode (Cmd+Q) and reopen it** so it loads the plugin. Until then the
 dropdown shows `No OpenCode instances`. From then on, **OpenCode opens the status bar app whenever
@@ -166,6 +172,10 @@ were already open report their status from their next message, and starting a ne
 opens the status bar app. Cloud agents run on another computer, so only chats running on this Mac
 appear.
 
+**For Antigravity, quit and reopen it once** so it loads the new hooks. After that, each
+conversation reports its status from its next message, and starting a conversation opens the
+status bar app. The hooks apply to the Antigravity app, its IDE and its CLI.
+
 **The Claude Code status line** shows your usage, such as `5h 77% left · week 59% left`, at the
 bottom of Claude Code in a terminal, and is how the app learns Claude usage. While any custom
 status line is set, Claude Code hides its footer tips (`? for shortcuts`, `esc to interrupt`);
@@ -175,7 +185,7 @@ installer leaves it and Claude usage isn't shown.
 Keep the project folder where it is: the app, plugin, and hooks run from it. If you move the
 folder, run `./install.sh` again, then trust the updated Codex hooks in `/hooks`.
 
-To stop OpenCode, Codex, Claude Code and Cursor from opening the app, run
+To stop OpenCode, Codex, Claude Code, Cursor and Antigravity from opening the app, run
 `mkdir -p ~/.config/coding-agent-status-bar && touch ~/.config/coding-agent-status-bar/no-autolaunch`.
 Delete that file to turn it back on.
 
@@ -202,7 +212,7 @@ OpenCode, and in a new Codex session trust the renamed hooks in `/hooks`. Old lo
 ## Uninstall
 
 ```sh
-./uninstall.sh          # removes the app, plugin, Codex, Claude Code and Cursor hooks, and status files
+./uninstall.sh          # removes the app, plugin, hooks, and status files
 ./uninstall.sh --purge  # also removes logs and .venv
 ```
 
@@ -235,6 +245,9 @@ connects to OpenCode.
   from its agent hooks (message sent, tool finished, agent stopped, chat started or ended).
   Cursor also runs Claude Code's hooks for its own chats; the Claude Code hook ignores those, so
   a Cursor chat is never counted twice.
+- Antigravity works the same way, with status files in
+  `~/.config/coding-agent-status-bar/antigravity/`, from its agent hooks (conversation started,
+  model call started, question asked or answered, agent stopped).
 - Usage: the app reads Codex's usage records from the end of its newest session files in
   `~/.codex/sessions/`. Claude Code passes usage only to its status line, which saves it to
   `~/.config/coding-agent-status-bar/claude-usage.json`. Dismissed low-usage reminders are kept in
@@ -246,11 +259,12 @@ Technical details are in [`integrations/README.md`](integrations/README.md).
 
 - **Stays on your Mac.** The app makes no network requests.
 - **Written by the plugin:** session IDs, titles, project folder paths, and status flags.
-  **Written by the Codex, Claude Code and Cursor hooks:** session IDs, project folder paths, the app's
+  **Written by the Codex, Claude Code, Cursor and Antigravity hooks:** session IDs, project folder paths, the app's
   process ID, and status flags. **Written by the Claude Code status line:** usage percentages and
   reset times. Files are readable only by your user account.
 - **Not written:** prompts, messages, tool names, inputs or output, API keys, OpenCode's
-  server password, or the email address and transcript path Cursor passes to its hooks.
+  server password, or the email address and transcript path Cursor passes to its hooks, or the
+  prompt, model and transcript path Antigravity passes to its hooks.
 - **Read from Codex:** its session files also hold your conversations. The app reads only the
   last part of the newest few, keeps only their usage records, and never stores or logs anything
   else from them.
@@ -273,6 +287,11 @@ Technical details are in [`integrations/README.md`](integrations/README.md).
   Cursor chat shows as working then. It has no usage rows either, since Cursor doesn't report its
   limits to hooks.
 - Cursor chats are titled by their project folder, since Cursor doesn't pass chat titles to hooks.
+- Antigravity sends no event while it waits for you to approve a command, so a conversation
+  shows as working then; its questions (`ask_question`) do show. It sends no event when a
+  conversation ends, so a finished one shows as `Done` for a minute, like the others. A long tool
+  call with no model calls around it counts as idle after 15 minutes. It has no usage rows, and
+  conversations are titled by their project folder.
 - Usage is only as recent as each app's last reply on this Mac. Use elsewhere (Codex cloud
   tasks, another computer, claude.ai, the Claude desktop app) shows after your next local reply,
   or for Claude, your next reply in Claude Code in a terminal.

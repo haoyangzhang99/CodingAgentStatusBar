@@ -1,5 +1,5 @@
 """Data models for Coding Agent Status Bar, filled in from the OpenCode plugin's snapshots and
-the Codex, Claude Code and Cursor hooks' status files."""
+the Codex, Claude Code, Cursor and Antigravity hooks' status files."""
 
 import time
 from dataclasses import dataclass, field
@@ -120,8 +120,8 @@ class Usage:
 
 @dataclass
 class HookState:
-    """Codex, Claude Code or Cursor status from their hooks. Sessions are recent ones, titled by
-    project folder."""
+    """Codex, Claude Code, Cursor or Antigravity status from their hooks. Sessions are recent
+    ones, titled by project folder."""
 
     running: bool = False
     sessions: list[Agent] = field(default_factory=list)
