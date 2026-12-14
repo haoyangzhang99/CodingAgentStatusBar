@@ -64,9 +64,11 @@ so `git pull` updates the plugin the next time OpenCode starts.
 ## Codex Hooks (`coding-agent-status-bar-codex.py`)
 
 Codex runs this script on its lifecycle events, as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-codex.py <argument>`, with the event's JSON on
-stdin. The script uses only the standard library, never prints, and always exits 0, so it can't
-block or change anything Codex does.
+`<repo>/.venv/bin/python -I -S coding-agent-status-bar-codex.py <argument> || true`, with the event's
+JSON on stdin. The script uses only the standard library, never prints, and always exits 0, so it
+can't block or change anything Codex does. The `|| true` matters: if Python can't start the script
+(moved, deleted, or denied by macOS privacy protection) it exits 2, and a `UserPromptSubmit` or
+`PreToolUse` hook that exits 2 blocks your prompt or Codex's tool call.
 
 | Codex event | Argument | Status file |
 |---|---|---|
@@ -184,7 +186,8 @@ Percent left is rounded down. A window whose reset time has passed shows 100% le
 `core/reminders.py` decides the low-usage reminder (under 10% left): the menu bar shows the
 lowest limit not yet dismissed. Opening the menu (`NSMenuDidBeginTrackingNotification`, since
 rumps has no callback for it) dismisses every reminder showing, by app, limit and reset time, and
-saves them to `~/.config/coding-agent-status-bar/dismissed-reminders.json`.
+saves them to `~/.config/coding-agent-status-bar/dismissed-reminders.json`. A limit without a reset time stays dismissed until
+it's no longer low.
 
 `src/coding_agent_status_bar/core/monitor/bridge.py` reads the OpenCode snapshots. It skips files that are
 malformed, older than 15 seconds, or written by a process that is no longer running, and it
