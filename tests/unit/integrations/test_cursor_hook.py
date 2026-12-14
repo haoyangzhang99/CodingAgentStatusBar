@@ -181,9 +181,11 @@ class TestInstall:
         assert hooks["stop"][0] == self.EXISTING["hooks"]["stop"][0]
         ours = hooks["stop"][1]
         assert ours == {"command": ours["command"], "timeout": 3}
-        assert ours["command"].endswith(f"-I -S {SCRIPT} stop")
-        assert hooks["beforeSubmitPrompt"][0]["command"].endswith(" prompt")
-        assert hooks["postToolUseFailure"][0]["command"].endswith(" tool")
+        assert ours["command"].endswith(f"-I -S {SCRIPT} stop || printf '%s' '{{}}'")
+        assert hooks["beforeSubmitPrompt"][0]["command"].endswith(
+            " prompt || printf '%s' '{\"continue\": true}'"
+        )
+        assert hooks["postToolUseFailure"][0]["command"].endswith(" tool || printf '%s' '{}'")
         assert stat.S_IMODE((home / ".cursor/hooks.json").stat().st_mode) == 0o600
         backup = home / ".cursor/hooks.json.bak-coding-agent-status-bar"
         assert json.loads(backup.read_text()) == self.EXISTING
@@ -192,6 +194,25 @@ class TestInstall:
         result = run(home, "install")
         assert "up to date" in result.stdout
         assert (home / ".cursor/hooks.json").read_bytes() == before
+
+    def test_hooks_still_answer_when_python_cant_start_the_script(self, home, tmp_path):
+        # Python exits with 2 when it can't open the script, which Cursor reads as "block".
+        run(home, "install")
+        hooks = self.read(home)["hooks"]
+        expected = {"beforeSubmitPrompt": {"continue": True}, "stop": {}, "postToolUse": {}}
+        for event, answer in expected.items():
+            command = hooks[event][0]["command"].replace(str(SCRIPT), str(tmp_path / "gone.py"))
+            result = subprocess.run(
+                ["/bin/sh", "-c", command], input="{}", capture_output=True, text=True
+            )
+            assert result.returncode == 0 and json.loads(result.stdout) == answer
+
+    def test_updates_hooks_installed_without_the_fallback(self, home):
+        bare = {"command": f"{sys.executable} -I -S {SCRIPT} prompt", "timeout": 3}
+        self.write(home, {"version": 1, "hooks": {"beforeSubmitPrompt": [bare]}})
+        assert "Added" in run(home, "install").stdout
+        (ours,) = self.read(home)["hooks"]["beforeSubmitPrompt"]
+        assert ours["command"].endswith("|| printf '%s' '{\"continue\": true}'")
 
     def test_replaces_and_removes_hooks_from_an_old_location(self, home):
         old = {"command": "python /old/coding-agent-status-bar-cursor.py stop", "timeout": 3}
