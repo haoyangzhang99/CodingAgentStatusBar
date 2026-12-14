@@ -9,6 +9,9 @@ import rumps
 from ..core.models import Agent, HookState, SessionStatus, State, Usage, UsageLimit
 
 
+# NSMenuItemImageVisibilityVisible (macOS 27), for PyObjC versions that don't define it.
+IMAGE_VISIBLE = 1
+
 # Truncation limits for menu items
 TITLE_MAX_LENGTH = 40
 TOOL_ARG_MAX_LENGTH = 30
@@ -66,6 +69,12 @@ def set_menu_symbol(item: Any, symbol: str) -> None:
             return
         image.setTemplate_(True)
         item._menuitem.setImage_(image)
+        # From macOS 27, AppKit hides menu item images in apps built with its SDK, as
+        # install.sh builds this one, unless an item asks for its image to be shown.
+        if item._menuitem.respondsToSelector_("setPreferredImageVisibility:"):
+            item._menuitem.setPreferredImageVisibility_(
+                getattr(AppKit, "NSMenuItemImageVisibilityVisible", IMAGE_VISIBLE)
+            )
     except Exception:
         # A missing icon must never break the menu; the text still shows.
         pass

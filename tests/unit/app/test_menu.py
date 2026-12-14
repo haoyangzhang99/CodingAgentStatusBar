@@ -256,6 +256,24 @@ class TestUsageRows:
         items[1]._menuitem.setView_.assert_not_called()
 
 
+class TestMenuSymbols:
+    def test_icon_asks_to_be_shown(self):
+        """macOS 27 hides menu item images unless the item asks for them."""
+        item = MockMenuItem("Row")
+        item._menuitem.respondsToSelector_.return_value = True
+        menu_module.set_menu_symbol(item, "terminal")
+        item._menuitem.respondsToSelector_.assert_called_with("setPreferredImageVisibility:")
+        item._menuitem.setPreferredImageVisibility_.assert_called_once_with(1)
+        assert item._menuitem.setImage_.call_args.args[0].isTemplate()
+
+    def test_older_macos_still_gets_the_icon(self):
+        item = MockMenuItem("Row")
+        item._menuitem.respondsToSelector_.return_value = False
+        menu_module.set_menu_symbol(item, "terminal")
+        item._menuitem.setPreferredImageVisibility_.assert_not_called()
+        assert item._menuitem.setImage_.call_args.args[0].isTemplate()
+
+
 class TestBuildAgentItems:
     @pytest.mark.parametrize("kwargs,symbol", [
         ({}, "terminal"),
