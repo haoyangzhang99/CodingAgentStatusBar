@@ -186,7 +186,8 @@ Percent left is rounded down. A window whose reset time has passed shows 100% le
 `core/reminders.py` decides the low-usage reminder (under 10% left): the menu bar shows the
 lowest limit not yet dismissed. Opening the menu (`NSMenuDidBeginTrackingNotification`, since
 rumps has no callback for it) dismisses every reminder showing, by app, limit and reset time, and
-saves them to `~/.config/coding-agent-status-bar/dismissed-reminders.json`.
+saves them to `~/.config/coding-agent-status-bar/dismissed-reminders.json`. A limit without a reset time stays dismissed until
+it's no longer low.
 
 `src/coding_agent_status_bar/core/monitor/bridge.py` reads the OpenCode snapshots. It skips files that are
 malformed, older than 15 seconds, or written by a process that is no longer running, and it

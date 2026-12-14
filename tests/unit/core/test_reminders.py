@@ -80,3 +80,29 @@ def test_ended_or_invalid_dismissals_are_not_loaded(saved, content):
 
 def test_no_saved_dismissals(saved):
     assert reminders.load_dismissed(NOW) == []
+
+
+def test_dismissal_without_a_reset_time_lasts_until_the_limit_recovers(saved):
+    # Codex readings can lack a reset time, which is then 0.
+    dismissed: list = []
+    unknown = {"Codex": app(UsageLimit("5-hour", 5, 0))}
+    reminders.dismiss(unknown, dismissed, NOW)
+    # Dismissing another limit later keeps it.
+    reminders.dismiss({**unknown, "Claude Code": app(UsageLimit("Weekly", 8, LATER))}, dismissed, NOW)
+    assert reminders.reminder_for(unknown, dismissed) is None
+    # So does a restart.
+    reminders.save_dismissed(dismissed)
+    dismissed = reminders.load_dismissed(NOW)
+    assert reminders.reminder_for(unknown, dismissed) is None
+    # Still low, or not reported: kept.
+    assert not reminders.forget_recovered(unknown, dismissed)
+    assert not reminders.forget_recovered({"Codex": app(running=False)}, dismissed)
+    # Recovered: dropped, so a later low reading reminds again.
+    assert reminders.forget_recovered({"Codex": app(UsageLimit("5-hour", 100, 0))}, dismissed)
+    assert reminders.reminder_for(unknown, dismissed) == "Codex: 5% left"
+
+
+def test_recovery_leaves_dismissals_with_a_reset_time():
+    dismissed = [{"app": "Codex", "limit": "Weekly", "resets_at": LATER}]
+    assert not reminders.forget_recovered({"Codex": app(UsageLimit("Weekly", 100, LATER))}, dismissed)
+    assert len(dismissed) == 1
