@@ -4,7 +4,7 @@ Core StatusBarApp class - Main menu bar application.
 This module provides the StatusBarApp class which:
 - Manages application state and lifecycle
 - Polls status snapshots written by the OpenCode desktop bridge plugin, and Codex,
-  Claude Code and Cursor hooks
+  Claude Code, Cursor and Antigravity hooks
 - Combines MenuMixin and HandlersMixin for functionality
 """
 
@@ -16,7 +16,9 @@ import rumps
 
 from ..core.models import Agent, HookState, State, SessionStatus
 from ..core.monitor.bridge import read_bridge_state
-from ..core.monitor.hooks import read_claude_state, read_codex_state, read_cursor_state
+from ..core.monitor.hooks import (
+    read_antigravity_state, read_claude_state, read_codex_state, read_cursor_state,
+)
 from ..core.reminders import (
     dismiss, forget_recovered, load_dismissed, reminder_for, save_dismissed,
 )
@@ -43,6 +45,7 @@ def status_for(
     codex: Optional[HookState] = None,
     claude: Optional[HookState] = None,
     cursor: Optional[HookState] = None,
+    antigravity: Optional[HookState] = None,
     dismissed: Optional[list[dict]] = None,
 ) -> tuple[str, str, bool]:
     """Return (menu bar label, SF Symbol name, needs attention) for all apps together.
@@ -52,7 +55,7 @@ def status_for(
     "Codex working"; more show how many, such as "2 working".
     """
     if (state is None or not state.connected) and not any(
-        hooks is not None and hooks.running for hooks in (codex, claude, cursor)
+        hooks is not None and hooks.running for hooks in (codex, claude, cursor, antigravity)
     ):
         return "Agents offline", "terminal", False
     # Short names for the menu bar, such as "Claude working".
@@ -61,6 +64,7 @@ def status_for(
         "Codex": hook_sessions(codex),
         "Claude": hook_sessions(claude),
         "Cursor": hook_sessions(cursor),
+        "Antigravity": hook_sessions(antigravity),
     }
     sessions = [s for app_sessions in apps.values() for s in app_sessions]
     approval = any(tool.may_need_permission for s in sessions for tool in s.tools)
@@ -79,8 +83,8 @@ def status_for(
         for s in app_sessions if s.status == SessionStatus.BUSY
     ]
     if busy:
-        # Count sessions, not sub-agents. Codex, Claude Code and Cursor report sub-agents
-        # under their session.
+        # Count sessions, not sub-agents. Codex, Claude Code, Cursor and Antigravity report
+        # sub-agents under their session.
         roots = [app for app, s in busy if not s.is_subagent]
         if len(roots) > 1:
             return f"{len(roots)} working", "terminal", False
@@ -92,7 +96,7 @@ def status_for(
 
 
 def hook_fingerprint(hooks: Optional[HookState]) -> tuple:
-    """Everything the menu displays about Codex, Claude Code or Cursor, for change detection."""
+    """Everything the menu displays about a hook-reported app, for change detection."""
     if hooks is None:
         return ()
     usage = hooks.usage
@@ -134,15 +138,16 @@ def status_summary(
     codex: Optional[HookState] = None,
     claude: Optional[HookState] = None,
     cursor: Optional[HookState] = None,
+    antigravity: Optional[HookState] = None,
     dismissed: Optional[list[dict]] = None,
 ) -> str:
     """One log line describing the status, without session titles or paths."""
-    title = status_for(state, codex, claude, cursor, dismissed)[0]
-    opencode, codex_list, claude_list, cursor_list = (
+    title = status_for(state, codex, claude, cursor, antigravity, dismissed)[0]
+    opencode, codex_list, claude_list, cursor_list, antigravity_list = (
         opencode_sessions(state), hook_sessions(codex), hook_sessions(claude),
-        hook_sessions(cursor),
+        hook_sessions(cursor), hook_sessions(antigravity),
     )
-    sessions = opencode + codex_list + claude_list + cursor_list
+    sessions = opencode + codex_list + claude_list + cursor_list + antigravity_list
     busy = sum(s.status == SessionStatus.BUSY and not s.is_subagent for s in sessions)
     attention = sum(
         s.has_pending_ask_user or any(t.may_need_permission for t in s.tools)
@@ -151,7 +156,7 @@ def status_summary(
     return (
         f"{title} (OpenCode sessions: {len(opencode)}, Codex sessions: {len(codex_list)}, "
         f"Claude Code sessions: {len(claude_list)}, Cursor sessions: {len(cursor_list)}, "
-        f"working: {busy}, "
+        f"Antigravity sessions: {len(antigravity_list)}, working: {busy}, "
         f"needing attention: {attention})"
     )
 
@@ -179,6 +184,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         self._codex: Optional[HookState] = None
         self._claude: Optional[HookState] = None
         self._cursor: Optional[HookState] = None
+        self._antigravity: Optional[HookState] = None
         self._state_lock = threading.Lock()
         self._running = True
         self._needs_refresh = True
@@ -239,9 +245,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
     def _on_menu_open(self):
         """Move low-usage reminders out of the menu bar; their rows stay yellow."""
         with self._state_lock:
-            _, codex, claude, _ = visible_states(
-                self._settings, None, self._codex, self._claude, self._cursor
-            )
+            _, codex, claude, _, _ = visible_states(self._settings, None, self._codex, self._claude)
             apps = {"Codex": codex, "Claude Code": claude}
             changed = dismiss(apps, self._dismissed, time.time())
             dismissed = list(self._dismissed)
@@ -256,12 +260,15 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
     def _update_title(self):
         """Update the compact status label and native menu bar presentation."""
         with self._state_lock:
-            state, codex, claude, cursor = visible_states(
-                self._settings, self._state, self._codex, self._claude, self._cursor
+            state, codex, claude, cursor, antigravity = visible_states(
+                self._settings, self._state, self._codex, self._claude, self._cursor,
+                self._antigravity,
             )
             dismissed = list(self._dismissed)
 
-        title, symbol, attention = status_for(state, codex, claude, cursor, dismissed)
+        title, symbol, attention = status_for(
+            state, codex, claude, cursor, antigravity, dismissed
+        )
 
         # Keep rumps' plain title in sync before styling its native button.
         self.title = title
@@ -295,8 +302,8 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         button.setNeedsDisplay_(True)
 
     def _run_monitor_loop(self):
-        """Poll OpenCode, Codex, Claude Code and Cursor status files; log and redraw only when
-        something changes."""
+        """Poll OpenCode, Codex, Claude Code, Cursor and Antigravity status files; log and
+        redraw only when something changes."""
         info("Coding Agent Status Bar started")
         last_fingerprint = None
         last_summary = None
@@ -309,11 +316,13 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                 new_codex = read_codex_state()
                 new_claude = read_claude_state()
                 new_cursor = read_cursor_state()
+                new_antigravity = read_antigravity_state()
                 with self._state_lock:
                     self._state = new_state
                     self._codex = new_codex
                     self._claude = new_claude
                     self._cursor = new_cursor
+                    self._antigravity = new_antigravity
                     recovered = forget_recovered(
                         {"Codex": new_codex, "Claude Code": new_claude}, self._dismissed
                     )
@@ -330,13 +339,16 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                     hook_fingerprint(new_codex),
                     hook_fingerprint(new_claude),
                     hook_fingerprint(new_cursor),
+                    hook_fingerprint(new_antigravity),
                 )
                 if fingerprint != last_fingerprint:
                     last_fingerprint = fingerprint
                     self._needs_refresh = True
 
                 summary = status_summary(
-                    *visible_states(settings, new_state, new_codex, new_claude, new_cursor),
+                    *visible_states(
+                        settings, new_state, new_codex, new_claude, new_cursor, new_antigravity
+                    ),
                     dismissed,
                 )
                 if summary != last_summary:

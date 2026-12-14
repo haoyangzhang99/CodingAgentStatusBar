@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install Coding Agent Status Bar: the menu bar app, its OpenCode plugin, and its Codex,
-# Claude Code and Cursor hooks.
+# Claude Code, Cursor and Antigravity hooks.
 # Safe to re-run; use it again after `git pull` or after moving this folder.
 set -euo pipefail
 
@@ -23,8 +23,9 @@ Usage: ./install.sh [--no-launch]
 
 Builds "$APP_NAME.app" into ~/Applications, installs the OpenCode plugin
 into ~/.config/opencode/plugins, and adds Codex hooks to ~/.codex/hooks.json,
-Claude Code hooks to ~/.claude/settings.json and Cursor hooks to
-~/.cursor/hooks.json if those apps are installed.
+Claude Code hooks to ~/.claude/settings.json, Cursor hooks to
+~/.cursor/hooks.json and Antigravity hooks to ~/.gemini/config/hooks.json
+if those apps are installed.
 Requires macOS, uv, and Xcode Command Line Tools.
 
   --no-launch   Install without starting the app afterwards.
@@ -180,6 +181,10 @@ step "Installing the Cursor hooks"
 "$PY" "$REPO/integrations/coding-agent-status-bar-cursor.py" install ||
     warn "Could not add the Cursor hooks. The rest of the status bar still works."
 
+step "Installing the Antigravity hooks"
+"$PY" "$REPO/integrations/coding-agent-status-bar-antigravity.py" install ||
+    warn "Could not add the Antigravity hooks. The rest of the status bar still works."
+
 if [ "$LAUNCH" = 1 ]; then
     open "$APP"
 fi
@@ -199,6 +204,9 @@ Done. Next steps:
 
   For Cursor: nothing to do. Cursor reloads its hooks on its own, and each
   agent chat reports its status from its next message.
+
+  For Antigravity: quit and reopen Antigravity so it loads the hooks. Each
+  conversation reports its status from its next message.
 
 If the icon is hidden behind the notch or other menu bar icons, hold Command
 and drag it further right.

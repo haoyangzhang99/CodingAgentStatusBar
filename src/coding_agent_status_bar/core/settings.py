@@ -29,6 +29,8 @@ SETTINGS: list[Setting] = [
     Setting("claude", "Agents", "Claude Code",
             "Claude Code sessions in the menu bar and dropdown."),
     Setting("cursor", "Agents", "Cursor", "Cursor agent chats in the menu bar and dropdown."),
+    Setting("antigravity", "Agents", "Antigravity",
+            "Antigravity conversations in the menu bar and dropdown."),
     Setting("codex_usage", "Usage", "Codex usage",
             "Codex usage bars, and a reminder in the menu bar when usage is low.",
             requires="codex"),
@@ -39,6 +41,8 @@ SETTINGS: list[Setting] = [
     Setting("show_codex", "Buttons", "Show Codex", "Brings the Codex app to the front."),
     Setting("show_claude", "Buttons", "Show Claude", "Brings the Claude app to the front."),
     Setting("show_cursor", "Buttons", "Show Cursor", "Brings the Cursor app to the front."),
+    Setting("show_antigravity", "Buttons", "Show Antigravity",
+            "Brings the Antigravity app to the front."),
     Setting("refresh", "Buttons", "Refresh", "Redraws the dropdown."),
 ]
 
@@ -77,7 +81,11 @@ def visible_states(
     codex: Optional[HookState],
     claude: Optional[HookState],
     cursor: Optional[HookState] = None,
-) -> tuple[Optional[State], Optional[HookState], Optional[HookState], Optional[HookState]]:
+    antigravity: Optional[HookState] = None,
+) -> tuple[
+    Optional[State], Optional[HookState], Optional[HookState], Optional[HookState],
+    Optional[HookState],
+]:
     """The status without what's turned off in Settings, as if those apps weren't running."""
 
     def visible_hooks(hooks: Optional[HookState], app: str) -> Optional[HookState]:
@@ -96,4 +104,5 @@ def visible_states(
         visible_hooks(codex, "codex"),
         visible_hooks(claude, "claude"),
         visible_hooks(cursor, "cursor"),
+        visible_hooks(antigravity, "antigravity"),
     )

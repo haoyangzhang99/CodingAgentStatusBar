@@ -50,6 +50,16 @@ class HandlersMixin:
         except (OSError, subprocess.SubprocessError) as exc:
             error(f"Could not open Claude: {exc}")
 
+    def _open_antigravity(self, _):
+        """Launch or foreground the installed Antigravity app."""
+        try:
+            subprocess.run(
+                ["/usr/bin/open", "-b", "com.google.antigravity"],
+                check=True, capture_output=True, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            error(f"Could not open Antigravity: {exc}")
+
     def _open_cursor(self, _):
         """Launch or foreground the installed Cursor app."""
         try:

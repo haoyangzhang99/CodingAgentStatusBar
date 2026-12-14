@@ -1,4 +1,5 @@
-"""Read the status files written by the Codex, Claude Code and Cursor hooks in integrations/."""
+"""Read the status files written by the Codex, Claude Code, Cursor and Antigravity hooks in
+integrations/."""
 
 import json
 import math
@@ -12,6 +13,7 @@ from .usage import read_claude_usage, read_codex_usage
 CODEX_BUNDLE_ID = "com.openai.codex"
 CLAUDE_BUNDLE_ID = "com.anthropic.claudefordesktop"
 CURSOR_BUNDLE_ID = "com.todesktop.230313mzl4w4u92"
+ANTIGRAVITY_BUNDLE_ID = "com.google.antigravity"
 # Finished sessions show as Done for a minute, like OpenCode sessions.
 DONE_RETENTION = 60_000
 # Some turns end without an event, so a session working this long without one is idle.
@@ -47,6 +49,11 @@ def read_claude_state() -> HookState:
 def read_cursor_state() -> HookState:
     # Cursor doesn't report its usage limits, so it has no usage rows.
     return read_hook_state("cursor", CURSOR_BUNDLE_ID, "Cursor")
+
+
+def read_antigravity_state() -> HookState:
+    # Antigravity doesn't report its usage limits, so it has no usage rows.
+    return read_hook_state("antigravity", ANTIGRAVITY_BUNDLE_ID, "Antigravity")
 
 
 def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
