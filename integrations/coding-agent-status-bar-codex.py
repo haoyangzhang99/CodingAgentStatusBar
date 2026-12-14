@@ -166,8 +166,15 @@ def is_ours(handler: object) -> bool:
     return any(marker in command for marker in MARKERS)
 
 
+def our_command(argument: str) -> str:
+    # "|| true" keeps Codex working when Python can't even start the script (moved, deleted, or
+    # denied by macOS privacy protection): it exits 2 then, and a UserPromptSubmit or PreToolUse
+    # hook that exits 2 blocks your prompt or Codex's tool call.
+    return f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument} || true"
+
+
 def our_group(event: str) -> dict:
-    command = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {EVENTS[event]}"
+    command = our_command(EVENTS[event])
     group: dict = {"hooks": [{"type": "command", "command": command, "timeout": TIMEOUT}]}
     if event in MATCHED:
         group = {"matcher": "*", **group}

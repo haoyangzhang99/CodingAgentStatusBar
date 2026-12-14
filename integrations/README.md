@@ -64,9 +64,11 @@ so `git pull` updates the plugin the next time OpenCode starts.
 ## Codex Hooks (`coding-agent-status-bar-codex.py`)
 
 Codex runs this script on its lifecycle events, as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-codex.py <argument>`, with the event's JSON on
-stdin. The script uses only the standard library, never prints, and always exits 0, so it can't
-block or change anything Codex does.
+`<repo>/.venv/bin/python -I -S coding-agent-status-bar-codex.py <argument> || true`, with the event's
+JSON on stdin. The script uses only the standard library, never prints, and always exits 0, so it
+can't block or change anything Codex does. The `|| true` matters: if Python can't start the script
+(moved, deleted, or denied by macOS privacy protection) it exits 2, and a `UserPromptSubmit` or
+`PreToolUse` hook that exits 2 blocks your prompt or Codex's tool call.
 
 | Codex event | Argument | Status file |
 |---|---|---|
