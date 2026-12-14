@@ -17,7 +17,9 @@ import rumps
 from ..core.models import Agent, HookState, State, SessionStatus
 from ..core.monitor.bridge import read_bridge_state
 from ..core.monitor.hooks import read_claude_state, read_codex_state, read_cursor_state
-from ..core.reminders import dismiss, load_dismissed, reminder_for, save_dismissed
+from ..core.reminders import (
+    dismiss, forget_recovered, load_dismissed, reminder_for, save_dismissed,
+)
 from ..core.settings import load_settings, visible_states
 from ..ui.menu import MenuBuilder, tint_yellow
 from ..utils.logger import info, error
@@ -216,9 +218,11 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
             except Exception as exc:
                 error(f"Could not watch the menu for low-usage reminders: {exc}")
         if self._needs_refresh:
+            # Clear the flag first: a change the monitor finds while the menu is being built
+            # sets it again, so the next tick draws it instead of it being lost.
+            self._needs_refresh = False
             self._build_menu()
             self._update_title()
-            self._needs_refresh = False
 
     def _watch_menu(self):
         """Opening the menu dismisses low-usage reminders. rumps has no callback for it."""
@@ -310,8 +314,16 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                     self._codex = new_codex
                     self._claude = new_claude
                     self._cursor = new_cursor
+                    recovered = forget_recovered(
+                        {"Codex": new_codex, "Claude Code": new_claude}, self._dismissed
+                    )
                     dismissed = list(self._dismissed)
                     settings = self._settings
+                if recovered:
+                    try:
+                        save_dismissed(dismissed)
+                    except OSError as exc:
+                        error(f"Could not save dismissed reminders: {exc}")
 
                 fingerprint = (
                     state_fingerprint(new_state),

@@ -2,7 +2,8 @@
 
 A limit with less than LOW_USAGE percent left shows in the menu bar, such as "Codex: 8% left",
 until you open the menu. After that only its yellow bar in the dropdown shows it, until that
-limit resets. Dismissals are saved, so restarting the app doesn't show them again.
+limit resets. A limit without a known reset time stays dismissed until it's no longer low.
+Dismissals are saved, so restarting the app doesn't show them again.
 """
 
 import json
@@ -32,6 +33,12 @@ def low_limits(apps: dict[str, Optional[HookState]]) -> list[tuple[str, UsageLim
     ]
 
 
+def is_current(entry: dict, now: float) -> bool:
+    """Whether a dismissal still applies: its window hasn't reset, or its reset time is unknown
+    (0), which forget_recovered clears instead."""
+    return entry["resets_at"] == 0 or entry["resets_at"] > now
+
+
 def is_dismissed(name: str, limit: UsageLimit, dismissed: list[dict]) -> bool:
     return any(
         entry["app"] == name
@@ -58,8 +65,27 @@ def dismiss(apps: dict[str, Optional[HookState]], dismissed: list[dict], now: fl
         if not is_dismissed(name, limit, dismissed)
     ]
     if new:
-        dismissed[:] = [entry for entry in dismissed if entry["resets_at"] > now] + new
+        dismissed[:] = [entry for entry in dismissed if is_current(entry, now)] + new
     return bool(new)
+
+
+def forget_recovered(apps: dict[str, Optional[HookState]], dismissed: list[dict]) -> bool:
+    """Drop dismissals without a reset time whose limit is no longer low, so the reminder can
+    come back if it gets low again. Return whether any were dropped."""
+    recovered = {
+        (name, limit.name)
+        for name, state in apps.items()
+        if state is not None and state.running and state.usage is not None
+        for limit in state.usage.limits
+        if not limit.low
+    }
+    kept = [
+        entry for entry in dismissed
+        if entry["resets_at"] != 0 or (entry["app"], entry["limit"]) not in recovered
+    ]
+    changed = len(kept) != len(dismissed)
+    dismissed[:] = kept
+    return changed
 
 
 def load_dismissed(now: Optional[float] = None) -> list[dict]:
@@ -77,7 +103,7 @@ def load_dismissed(now: Optional[float] = None) -> list[dict]:
         and isinstance(entry.get("app"), str)
         and isinstance(entry.get("limit"), str)
         and type(entry.get("resets_at")) in (int, float)
-        and entry["resets_at"] > now
+        and is_current(entry, now)
     ]
 
 

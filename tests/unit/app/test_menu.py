@@ -142,7 +142,7 @@ def test_real_menu_item_keeps_its_icon_visible():
     menu_module.set_menu_symbol(item, "terminal")
     assert item._menuitem.image() is not None
     if hasattr(item._menuitem, "preferredImageVisibility"):
-        assert item._menuitem.preferredImageVisibility() == menu_module.MENU_IMAGE_VISIBLE
+        assert item._menuitem.preferredImageVisibility() == menu_module.IMAGE_VISIBLE
 
 
 class TestBuildHookItems:
@@ -268,6 +268,24 @@ class TestUsageRows:
             items = self.section(builder, UsageLimit("5-hour", 70, local(23)))
         assert items[1].title == "5-hour limit: 70% left" and items[1].callback is None
         items[1]._menuitem.setView_.assert_not_called()
+
+
+class TestMenuSymbols:
+    def test_icon_asks_to_be_shown(self):
+        """macOS 27 hides menu item images unless the item asks for them."""
+        item = MockMenuItem("Row")
+        item._menuitem.respondsToSelector_.return_value = True
+        menu_module.set_menu_symbol(item, "terminal")
+        item._menuitem.respondsToSelector_.assert_called_with("setPreferredImageVisibility:")
+        item._menuitem.setPreferredImageVisibility_.assert_called_once_with(1)
+        assert item._menuitem.setImage_.call_args.args[0].isTemplate()
+
+    def test_older_macos_still_gets_the_icon(self):
+        item = MockMenuItem("Row")
+        item._menuitem.respondsToSelector_.return_value = False
+        menu_module.set_menu_symbol(item, "terminal")
+        item._menuitem.setPreferredImageVisibility_.assert_not_called()
+        assert item._menuitem.setImage_.call_args.args[0].isTemplate()
 
 
 class TestBuildAgentItems:

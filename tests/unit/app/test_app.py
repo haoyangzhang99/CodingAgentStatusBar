@@ -335,6 +335,22 @@ class TestUIRefresh:
             app._build_menu.assert_not_called()
             app._update_title.assert_not_called()
 
+    def test_change_found_while_drawing_is_drawn_next_tick(self, mock_dependencies):
+        """A change the monitor thread finds during a redraw must not be lost."""
+        app = create_app_with_mocks(mock_dependencies)
+        app._needs_refresh = True
+
+        def monitor_finds_a_change():
+            app._needs_refresh = True
+
+        app._build_menu = MagicMock(side_effect=monitor_finds_a_change)
+        app._update_title = MagicMock()
+
+        app._ui_refresh(None)
+        assert app._needs_refresh
+        app._ui_refresh(None)
+        assert app._build_menu.call_count == 2
+
 
 # =============================================================================
 # Group 6: Build Menu (2 → 1 test)
@@ -1181,6 +1197,17 @@ class TestMonitorLoop:
             status=getattr(SessionStatus, status),
         )
         return State(instances=[Instance(port=-1, agents=[agent])], connected=True, updated=updated)
+
+    def test_recovered_limit_without_reset_time_is_forgotten(self, mock_dependencies):
+        from coding_agent_status_bar.core.models import HookState, Usage, UsageLimit
+
+        app = create_app_with_mocks(mock_dependencies)
+        app._dismissed = [{"app": "Codex", "limit": "5-hour", "resets_at": 0}]
+        recovered = HookState(running=True, usage=Usage([UsageLimit("5-hour", 80, 0)], 1))
+        with patch("coding_agent_status_bar.app.core.save_dismissed") as save:
+            self._run(app, [self._state("IDLE", 1)], codex=[recovered])
+        assert app._dismissed == []
+        save.assert_called_once_with([])
 
     def test_logs_and_redraws_only_when_status_changes(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
