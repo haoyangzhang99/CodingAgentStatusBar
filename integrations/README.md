@@ -163,9 +163,9 @@ the session has none yet.
 ## Cursor Hooks (`coding-agent-status-bar-cursor.py`)
 
 A standalone script like the Codex one, run as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-cursor.py <argument>` from Cursor's user
-hooks in `~/.cursor/hooks.json`. Cursor runs these for its agent chats in the desktop app and for
-the `agent` CLI:
+`<repo>/.venv/bin/python -I -S coding-agent-status-bar-cursor.py <argument> || printf ...` from
+Cursor's user hooks in `~/.cursor/hooks.json`. Cursor runs these for its agent chats in the desktop
+app and for the `agent` CLI:
 
 | Cursor event | Argument | Status file |
 |---|---|---|
@@ -175,7 +175,9 @@ the `agent` CLI:
 | `sessionEnd` | `end` | Deleted |
 
 Cursor reads every hook's answer, so the script prints `{"continue": true}` for `prompt` and `{}`
-otherwise, and never blocks anything. Each chat writes
+otherwise, and never blocks anything. If Python can't start the script, it exits with 2, which
+Cursor reads as a block; the `printf` after `||` gives the same answer instead and exits 0, so a
+message is never held back. Each chat writes
 `~/.config/coding-agent-status-bar/cursor/<conversation id>.json` in the Codex format; `permission`
 is always `false` because Cursor sends no event while it waits for an approval or an answer.
 `directory` is the chat's first workspace folder (Cursor passes `cwd` only for some tools). `pid` is

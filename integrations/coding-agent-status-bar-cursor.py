@@ -165,8 +165,18 @@ def is_ours(handler: object) -> bool:
     return isinstance(handler, dict) and MARKER in str(handler.get("command", ""))
 
 
+def answer(argument: str) -> str:
+    """The hook's answer: nothing to change, and for a prompt, send it."""
+    return json.dumps({"continue": True} if argument == "prompt" else {})
+
+
 def our_hook(event: str) -> dict:
-    command = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {EVENTS[event]}"
+    # If Python can't even start the script (moved, deleted, or denied by macOS privacy
+    # protection), it exits with 2, which Cursor reads as "block". The printf still gives the
+    # usual answer and exits 0, so a prompt is never held back.
+    argument = EVENTS[event]
+    script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
+    command = f"{script} || printf '%s' {shlex.quote(answer(argument))}"
     return {"command": command, "timeout": TIMEOUT}
 
 
@@ -256,7 +266,7 @@ def main(argv: list[str]) -> int:
         # A status bar must never disrupt Cursor.
         pass
     # Cursor reads each hook's answer; this one changes nothing.
-    print(json.dumps({"continue": True} if command == "prompt" else {}))
+    print(answer(command))
     return 0
 
 
