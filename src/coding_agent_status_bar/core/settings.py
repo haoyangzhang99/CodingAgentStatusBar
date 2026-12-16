@@ -1,67 +1,64 @@
-"""Which parts of the dropdown are shown.
+"""What you chose in the Settings window.
 
-Each part of the dropdown can be turned off in the Settings window. Choices are saved, so they
-survive restarts; everything is on until you turn it off.
+Choices are saved, so they survive restarts. Anything you didn't choose follows its default, such
+as a Show button, which is there while its app is installed.
 """
 
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Collection, Mapping, Optional
 
+from .apps import APPS
 from .models import HookState, State
 from .paths import config_dir
+
+# Files without a version are from when every switch was saved, chosen or not.
+VERSION = 2
 
 
 @dataclass(frozen=True)
 class Setting:
     key: str
-    group: str
-    label: str
-    help: str
+    # With an app's key, it's on by default only while that app is installed. Others always are.
+    app: str = ""
+
+    def default_for(self, installed: Collection[str]) -> bool:
+        return not self.app or self.app in installed
 
 
 SETTINGS: list[Setting] = [
-    Setting("opencode", "Agents", "OpenCode", "OpenCode sessions in the menu bar and dropdown."),
-    Setting("codex", "Agents", "Codex", "Codex sessions in the menu bar and dropdown."),
-    Setting("claude", "Agents", "Claude Code",
-            "Claude Code sessions in the menu bar and dropdown."),
-    Setting("cursor", "Agents", "Cursor", "Cursor agent chats in the menu bar and dropdown."),
-    Setting("antigravity", "Agents", "Antigravity",
-            "Antigravity conversations in the menu bar and dropdown."),
-    Setting("show_opencode", "Buttons", "Show OpenCode", "Brings the OpenCode app to the front."),
-    Setting("show_codex", "Buttons", "Show Codex", "Brings the Codex app to the front."),
-    Setting("show_claude", "Buttons", "Show Claude", "Brings the Claude app to the front."),
-    Setting("show_cursor", "Buttons", "Show Cursor", "Brings the Cursor app to the front."),
-    Setting("show_antigravity", "Buttons", "Show Antigravity",
-            "Brings the Antigravity app to the front."),
-    Setting("refresh", "Buttons", "Refresh", "Checks every app again right away."),
+    *(Setting(app.key) for app in APPS),
+    *(Setting(f"show_{app.key}", app=app.key) for app in APPS),
+    Setting("refresh"),
 ]
-
-DEFAULTS: dict[str, bool] = {setting.key: True for setting in SETTINGS}
+SETTINGS_BY_KEY: dict[str, Setting] = {setting.key: setting for setting in SETTINGS}
 
 
 def settings_file() -> Path:
     return config_dir() / "settings.json"
 
 
-def load_settings() -> dict[str, bool]:
-    """Saved settings, with defaults for anything missing or unreadable. Anything else in the
-    file, such as a setting from an older version, is ignored."""
+def load_choices() -> dict[str, bool]:
+    """Saved choices. Anything missing, unreadable or unknown, such as a setting from an older
+    version, is left out."""
     try:
         saved = json.loads(settings_file().read_text())
     except (OSError, ValueError):
-        saved = {}
+        return {}
     if not isinstance(saved, dict):
-        saved = {}
-    return {
-        key: saved[key] if isinstance(saved.get(key), bool) else default
-        for key, default in DEFAULTS.items()
+        return {}
+    choices = {
+        key: saved[key] for key in SETTINGS_BY_KEY if isinstance(saved.get(key), bool)
     }
+    if "version" not in saved:
+        # On was the default then, and saving one switch saved them all, so only off was chosen.
+        choices = {key: on for key, on in choices.items() if not on}
+    return choices
 
 
-def save_settings(settings: dict[str, bool]) -> None:
+def save_choices(choices: Mapping[str, bool]) -> None:
     """Write atomically, readable only by you."""
     path = settings_file()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -72,14 +69,48 @@ def save_settings(settings: dict[str, bool]) -> None:
     try:
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as file:
-            json.dump(settings, file, indent=2)
+            json.dump({"version": VERSION, **choices}, file, indent=2)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
 
+def choose(
+    choices: Mapping[str, bool], key: str, enabled: bool, installed: Collection[str]
+) -> dict[str, bool]:
+    """The choices after a switch is flipped. Off always stays off. Turning something on that is on
+    by default goes back to the default."""
+    others = {name: on for name, on in choices.items() if name != key}
+    if enabled and SETTINGS_BY_KEY[key].default_for(installed):
+        return others
+    return {**others, key: enabled}
+
+
+def current_settings(choices: Mapping[str, bool], installed: Collection[str]) -> dict[str, bool]:
+    """Every setting: your choice, or its default."""
+    return {s.key: choices.get(s.key, s.default_for(installed)) for s in SETTINGS}
+
+
+def auto_launch_file() -> Path:
+    """While it exists, the OpenCode plugin and the hook scripts don't open the app."""
+    return config_dir() / "no-autolaunch"
+
+
+def auto_launches() -> bool:
+    return not auto_launch_file().exists()
+
+
+def set_auto_launch(enabled: bool) -> None:
+    path = auto_launch_file()
+    if enabled:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.touch(mode=0o600)
+
+
 def visible_states(
-    settings: dict[str, bool],
+    settings: Mapping[str, bool],
     state: Optional[State],
     codex: Optional[HookState],
     claude: Optional[HookState],

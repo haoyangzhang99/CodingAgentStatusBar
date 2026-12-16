@@ -171,6 +171,8 @@ def mock_dependencies():
             "coding_agent_status_bar.core.monitor.hooks.read_antigravity_state",
             mock_read_antigravity,
         ),
+        # Every app is installed, whatever this Mac has.
+        patch("coding_agent_status_bar.core.apps.is_installed", return_value=True),
         patch("coding_agent_status_bar.utils.logger.info", mock_info),
         patch("coding_agent_status_bar.utils.logger.error", mock_error),
         patch("coding_agent_status_bar.utils.logger.debug", mock_debug),
@@ -292,7 +294,9 @@ class TestBuildStaticMenu:
         app = create_app_with_mocks(mock_dependencies)
 
         # All menu items exist
-        assert hasattr(app, "_open_opencode_item")
+        assert list(app._show_items) == ["claude", "codex", "antigravity", "cursor", "opencode"]
+        for item in app._show_items.values():
+            assert item._menuitem.setImage_.call_args.args[0].isTemplate()
         assert hasattr(app, "_refresh_item")
         assert app._refresh_item.title == "Refresh"
         refresh_image = app._refresh_item._menuitem.setImage_.call_args.args[0]
@@ -388,149 +392,176 @@ class TestUIRefresh:
 class TestBuildMenu:
     """Tests for StatusBarApp._build_menu"""
 
-    def test_open_opencode_is_first_and_launches_desktop(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        assert app.menu[0].title == "Show OpenCode"
-        app._build_menu()
-        assert app.menu[0] is app._open_opencode_item
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
-            app.menu[0].callback(None)
-        run.assert_called_once_with(
-            ["/usr/bin/open", "-b", "ai.opencode.desktop"],
-            check=True, capture_output=True, timeout=5,
-        )
+    ORDER = ["claude", "codex", "antigravity", "cursor", "opencode"]
+    SHOW = {
+        "claude": ("Show Claude", "com.anthropic.claudefordesktop"),
+        "codex": ("Show Codex", "com.openai.codex"),
+        "antigravity": ("Show Antigravity", "com.google.antigravity"),
+        "cursor": ("Show Cursor", "com.todesktop.230313mzl4w4u92"),
+        "opencode": ("Show OpenCode", "ai.opencode.desktop"),
+    }
 
-    def test_open_opencode_failure_does_not_crash_menu(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run", side_effect=OSError("Unavailable")), \
-             patch("coding_agent_status_bar.app.handlers.error") as log_error:
-            app._open_opencode(None)
-        log_error.assert_called_once()
-
-    def test_show_codex_is_second_and_launches_desktop(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        assert app.menu[1].title == "Show Codex"
-        app._build_menu()
-        assert app.menu[1] is app._open_codex_item
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
-            app.menu[1].callback(None)
-        run.assert_called_once_with(
-            ["/usr/bin/open", "-b", "com.openai.codex"],
-            check=True, capture_output=True, timeout=5,
-        )
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run",
-                   side_effect=subprocess.TimeoutExpired("open", 5)), \
-             patch("coding_agent_status_bar.app.handlers.error") as log_error:
-            app._open_codex(None)
-        log_error.assert_called_once()
-
-    def test_show_claude_is_third_and_launches_desktop(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        assert app.menu[2].title == "Show Claude"
-        app._build_menu()
-        assert app.menu[2] is app._open_claude_item
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
-            app.menu[2].callback(None)
-        run.assert_called_once_with(
-            ["/usr/bin/open", "-b", "com.anthropic.claudefordesktop"],
-            check=True, capture_output=True, timeout=5,
-        )
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run",
-                   side_effect=OSError("Unavailable")), \
-             patch("coding_agent_status_bar.app.handlers.error") as log_error:
-            app._open_claude(None)
-        log_error.assert_called_once()
-
-    def test_show_cursor_is_fourth_and_launches_cursor(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        assert app.menu[3].title == "Show Cursor"
-        app._build_menu()
-        assert app.menu[3] is app._open_cursor_item
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
-            app.menu[3].callback(None)
-        run.assert_called_once_with(
-            ["/usr/bin/open", "-b", "com.todesktop.230313mzl4w4u92"],
-            check=True, capture_output=True, timeout=5,
-        )
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run",
-                   side_effect=OSError("Unavailable")), \
-             patch("coding_agent_status_bar.app.handlers.error") as log_error:
-            app._open_cursor(None)
-        log_error.assert_called_once()
-
-    def test_show_antigravity_is_fifth_and_launches_antigravity(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        assert app.menu[4].title == "Show Antigravity"
-        app._build_menu()
-        assert app.menu[4] is app._open_antigravity_item
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
-            app.menu[4].callback(None)
-        run.assert_called_once_with(
-            ["/usr/bin/open", "-b", "com.google.antigravity"],
-            check=True, capture_output=True, timeout=5,
-        )
-        with patch("coding_agent_status_bar.app.handlers.subprocess.run",
-                   side_effect=OSError("Unavailable")), \
-             patch("coding_agent_status_bar.app.handlers.error") as log_error:
-            app._open_antigravity(None)
-        log_error.assert_called_once()
-
-    def test_hook_app_sections_follow_opencode_rows(self, mock_dependencies):
-        opencode_row = MockMenuItem("OpenCode session")
-        rows = {
-            "Codex": [MockMenuItem("Codex"), MockMenuItem("project")],
-            "Claude Code": [MockMenuItem("Claude Code"), MockMenuItem("other")],
-            "Cursor": [MockMenuItem("Cursor"), MockMenuItem("third")],
-            "Antigravity": [MockMenuItem("Antigravity"), MockMenuItem("fourth")],
-        }
+    @staticmethod
+    def _rows(mock_dependencies):
+        """One row per app, whatever its state."""
+        rows = {name: MockMenuItem(name) for name in
+                ("Claude Code", "Codex", "Antigravity", "Cursor", "OpenCode")}
         builder = mock_dependencies["builder_instance"]
-        builder.build_dynamic_items.return_value = [opencode_row]
-        builder.build_hook_items.side_effect = lambda state, name, on_select: rows[name]
+        builder.build_dynamic_items.return_value = [rows["OpenCode"]]
+        builder.build_hook_items.side_effect = lambda state, name, on_select: [rows[name]]
+        return rows
 
+    @pytest.mark.parametrize("position", range(5))
+    def test_show_buttons_come_first_in_order_and_launch_desktop(self, mock_dependencies, position):
+        title, bundle_id = self.SHOW[self.ORDER[position]]
         app = create_app_with_mocks(mock_dependencies)
+        assert app.menu[position].title == title
         app._build_menu()
-
-        assert builder.build_hook_items.call_args_list == [
-            ((app._codex, "Codex"), {"on_select": app._open_codex}),
-            ((app._claude, "Claude Code"), {"on_select": app._open_claude}),
-            ((app._cursor, "Cursor"), {"on_select": app._open_cursor}),
-            ((app._antigravity, "Antigravity"), {"on_select": app._open_antigravity}),
-        ]
-        assert cast(MockMenu, app.menu)._items == [
-            app._open_opencode_item, app._open_codex_item, app._open_claude_item,
-            app._open_cursor_item, app._open_antigravity_item, None, opencode_row, None,
-            *rows["Codex"], None, *rows["Claude Code"], None, *rows["Cursor"],
-            None, *rows["Antigravity"], None, app._refresh_item, app._settings_item, None, app._quit_item,
-        ]
-
-    def test_build_menu_full(self, mock_dependencies):
-        """Should use MenuBuilder, clear menu, and add dynamic plus static items."""
-        mock_item1 = MockMenuItem("Item 1")
-        mock_item2 = MockMenuItem("Item 2")
-        mock_dependencies["builder_instance"].build_dynamic_items.return_value = [
-            mock_item1,
-            mock_item2,
-        ]
-
-        app = create_app_with_mocks(mock_dependencies)
-
-        app._build_menu()
-
-        # Uses MenuBuilder
-        mock_dependencies["builder_instance"].build_dynamic_items.assert_called_with(
-            app._state, on_select=app._open_opencode
+        assert app.menu[position] is app._show_items[self.ORDER[position]]
+        with patch("coding_agent_status_bar.app.handlers.subprocess.run") as run:
+            app.menu[position].callback(None)
+        run.assert_called_once_with(
+            ["/usr/bin/open", "-b", bundle_id], check=True, capture_output=True, timeout=5,
         )
 
-        # Menu cleared and items added (cast to MockMenu for test access)
+    @pytest.mark.parametrize("failure", [
+        OSError("Unavailable"), subprocess.TimeoutExpired("open", 5),
+        subprocess.CalledProcessError(1, "open"),
+    ])
+    def test_a_button_that_cannot_open_its_app_says_so(self, mock_dependencies, failure):
+        app = create_app_with_mocks(mock_dependencies)
+        app._tell = MagicMock()
+        with patch("coding_agent_status_bar.app.handlers.subprocess.run", side_effect=failure), \
+             patch("coding_agent_status_bar.app.handlers.error") as log_error:
+            app.menu[0].callback(None)
+        log_error.assert_called_once()
+        app._tell.assert_called_once()
+        assert "Claude" in app._tell.call_args.args[0]
+
+    def test_sections_follow_the_buttons_in_order(self, mock_dependencies):
+        rows = self._rows(mock_dependencies)
+        app = create_app_with_mocks(mock_dependencies)
+        app._build_menu()
+
+        builder = mock_dependencies["builder_instance"]
+        assert [c.args for c in builder.build_hook_items.call_args_list] == [
+            (app._claude, "Claude Code"), (app._codex, "Codex"),
+            (app._antigravity, "Antigravity"), (app._cursor, "Cursor"),
+        ]
         menu = cast(MockMenu, app.menu)
-        assert menu._clear_called  # Direct boolean assertion
+        assert menu._clear_called
         assert menu._items == [
-            app._open_opencode_item, app._open_codex_item, app._open_claude_item,
-            app._open_cursor_item, app._open_antigravity_item, None, mock_item1, mock_item2,
-            None, app._refresh_item,
-            app._settings_item, None, app._quit_item,
+            *(app._show_items[key] for key in self.ORDER),
+            None, rows["Claude Code"], None, rows["Codex"], None, rows["Antigravity"],
+            None, rows["Cursor"], None, rows["OpenCode"],
+            None, app._refresh_item, app._settings_item, None, app._quit_item,
         ]
 
+    def test_buttons_of_missing_apps_are_hidden(self, mock_dependencies):
+        app = create_app_with_mocks(mock_dependencies)
+        app._needs_refresh = False
+        with patch("coding_agent_status_bar.app.core.installed_apps",
+                   return_value=frozenset({"codex", "claude"})):
+            app._ui_refresh(None)
+        # Found while running, without a restart.
+        items = cast(MockMenu, app.menu)._items
+        assert items[:3] == [app._show_items["claude"], app._show_items["codex"], None]
+        assert not app._needs_refresh
+
+    @pytest.mark.parametrize("show", [True, False])
+    def test_your_choice_for_a_button_wins(self, mock_dependencies, show):
+        app = create_app_with_mocks(mock_dependencies)
+        app._choices = {"show_cursor": show}
+        # Installed exactly when you turned it off.
+        installed = frozenset() if show else frozenset({"cursor"})
+        with patch("coding_agent_status_bar.app.core.installed_apps", return_value=installed):
+            app._ui_refresh(None)
+        assert (app._show_items["cursor"] in cast(MockMenu, app.menu)._items) is show
+
+    @pytest.mark.parametrize("installed,running,shown", [
+        (True, False, True), (False, True, True), (True, True, True), (False, False, False),
+    ])
+    def test_opencode_shows_while_installed_or_running(
+        self, mock_dependencies, installed, running, shown,
+    ):
+        from coding_agent_status_bar.core.models import State
+
+        rows = self._rows(mock_dependencies)
+        app = create_app_with_mocks(mock_dependencies)
+        app._installed = frozenset({"opencode"} if installed else ())
+        app._state = State(connected=running)
+        app._build_menu()
+        assert (rows["OpenCode"] in cast(MockMenu, app.menu)._items) is shown
+
+
+class TestClickToFocus:
+    """Clicking a session's row brings the app it runs in to the front."""
+
+    HANDLERS = "coding_agent_status_bar.app.handlers"
+
+    @pytest.fixture
+    def app(self, mock_dependencies):
+        app = create_app_with_mocks(mock_dependencies)
+        app._tell = MagicMock()
+        return app
+
+    def _click(self, app, host, session=None, installed=("codex",), failing=()):
+        """Click a Codex row. Returns what was opened, or None if it can't be clicked."""
+        from coding_agent_status_bar.core.apps import APPS_BY_KEY
+
+        app._installed = frozenset(installed)
+        callback = app._on_select(APPS_BY_KEY["codex"])(session)
+        if callback is None:
+            return None
+
+        def run(command, **kwargs):
+            if command[-1] in failing:
+                raise subprocess.CalledProcessError(1, command)
+
+        with patch(f"{self.HANDLERS}.subprocess.run", side_effect=run) as opened, \
+             patch(f"{self.HANDLERS}.host_app", return_value=host) as find:
+            callback(None)
+        if session is not None:
+            find.assert_called_once_with(session.pid, session.updated)
+        return [c.args[0][1:] for c in opened.call_args_list]
+
+    @staticmethod
+    def _session(host="Ghostty"):
+        session = hook_session()
+        session.pid, session.updated, session.host = 123, 5.0, host
+        return session
+
+    @property
+    def _ghostty(self):
+        from coding_agent_status_bar.core.processes import Host
+
+        return Host("Ghostty", "/Applications/Ghostty.app")
+
+    @pytest.mark.parametrize("installed", [(), ("codex",)])
+    def test_brings_the_host_forward(self, app, installed):
+        opened = self._click(app, self._ghostty, self._session(), installed)
+        assert opened == [["/Applications/Ghostty.app"]]
+        app._tell.assert_not_called()
+
+    def test_falls_back_to_the_desktop_app(self, app):
+        assert self._click(app, None, self._session("")) == [["-b", "com.openai.codex"]]
+        # Also when the process ended, or its app went away, after the menu was drawn.
+        assert self._click(app, None, self._session()) == [["-b", "com.openai.codex"]]
+        opened = self._click(app, self._ghostty, self._session(),
+                             failing=["/Applications/Ghostty.app"])
+        assert opened == [["/Applications/Ghostty.app"], ["-b", "com.openai.codex"]]
+        app._tell.assert_not_called()
+
+    def test_not_clickable_with_nothing_to_show(self, app):
+        assert self._click(app, None, self._session(""), installed=["claude"]) is None
+        assert self._click(app, None, None, installed=["claude"]) is None
+
+    def test_a_click_that_fails_says_so(self, app):
+        self._click(app, None, self._session(), installed=[], failing=["com.openai.codex"])
+        app._tell.assert_called_once()
+
+    def test_idle_row_shows_the_desktop_app(self, app):
+        assert self._click(app, None, None) == [["-b", "com.openai.codex"]]
 
 
 # =============================================================================
@@ -619,7 +650,7 @@ class TestUpdateTitlePermission:
         app._update_title()
 
         title = get_title(app)
-        assert title == ("Awaiting approval" if expected_lock else "OpenCode working")
+        assert title == ("OpenCode: approval" if expected_lock else "OpenCode working")
 
 
 # =============================================================================
@@ -637,9 +668,9 @@ class TestNativeStatusTitle:
             (1, 2, True, False, False, True, "OpenCode working", "terminal"),
             (2, 2, False, False, False, True, "2 working", "terminal"),
             (0, 2, True, False, False, True, "OpenCode working", "terminal"),
-            (1, 1, False, True, False, True, "Awaiting approval", "hand.raised"),
-            (1, 1, False, False, True, True, "Awaiting answer", "questionmark.circle"),
-            (2, 1, False, True, True, True, "Needs attention", "exclamationmark.circle"),
+            (1, 1, False, True, False, True, "OpenCode: approval", "hand.raised"),
+            (1, 1, False, False, True, True, "OpenCode: answer", "questionmark.circle"),
+            (2, 1, False, True, True, True, "OpenCode needs attention", "exclamationmark.circle"),
             (0, 1, False, True, True, False, "Agents offline", "terminal"),
         ],
     )
@@ -816,7 +847,37 @@ def opencode_state(*statuses, connected=True, question=False):
 
 
 class TestCombinedStatus:
-    """One status for all apps together, naming the app only when one session is working."""
+    """One status for all apps together, naming the app when only one needs you, or when only one
+    session is working."""
+
+    @pytest.mark.parametrize("short,position", [
+        ("OpenCode", 0), ("Codex", 1), ("Claude", 2), ("Cursor", 3), ("Antigravity", 4),
+    ])
+    @pytest.mark.parametrize("permission,question,ending,symbol", [
+        (True, False, ": approval", "hand.raised"),
+        (False, True, ": answer", "questionmark.circle"),
+        (True, True, " needs attention", "exclamationmark.circle"),
+    ])
+    def test_the_only_app_that_needs_you_is_named(
+        self, mock_dependencies, short, position, permission, question, ending, symbol,
+    ):
+        from coding_agent_status_bar.app.core import status_for
+        from coding_agent_status_bar.core.models import HookState, Instance, State
+
+        def state(index, **kwargs):
+            # Two sessions, since it's apps that count, not sessions.
+            sessions = [hook_session(f"{index}-{n}", **kwargs) for n in range(2)]
+            if index == 0:
+                return State(connected=True, instances=[Instance(port=-1, agents=sessions)])
+            return HookState(running=True, sessions=sessions)
+
+        waiting = {"permission": permission, "question": question}
+        states = [state(i, **(waiting if i == position else {})) for i in range(5)]
+        assert status_for(*states) == (f"{short}{ending}", symbol, True)
+
+        other = (position + 1) % 5
+        states[other] = state(other, permission=True)
+        assert status_for(*states) == ("Needs attention", "exclamationmark.circle", True)
 
     @pytest.mark.parametrize(
         "opencode,codex_running,codex,title,symbol,attention",
@@ -846,9 +907,9 @@ class TestCombinedStatus:
             (None, True, [("IDLE", False)], "Done", "checkmark.circle", False),
             # Attention wins over working, from either app
             (opencode_state("BUSY"), True, [("BUSY", True)],
-             "Awaiting approval", "hand.raised", True),
+             "Codex: approval", "hand.raised", True),
             (opencode_state("BUSY", question=True), True, [("BUSY", False)],
-             "Awaiting answer", "questionmark.circle", True),
+             "OpenCode: answer", "questionmark.circle", True),
             (opencode_state("BUSY", question=True), True, [("BUSY", True)],
              "Needs attention", "exclamationmark.circle", True),
             # A Codex that isn't running contributes nothing
@@ -880,8 +941,8 @@ class TestCombinedStatus:
             ([], True, [("IDLE", False, False)], "Done", "checkmark.circle", False),
             # Claude Code can wait for an answer, and its attention wins over working
             ([("BUSY", False)], True, [("BUSY", False, True)],
-             "Awaiting answer", "questionmark.circle", True),
-            ([], True, [("BUSY", True, False)], "Awaiting approval", "hand.raised", True),
+             "Claude: answer", "questionmark.circle", True),
+            ([], True, [("BUSY", True, False)], "Claude: approval", "hand.raised", True),
             ([("BUSY", True)], True, [("BUSY", False, True)],
              "Needs attention", "exclamationmark.circle", True),
         ],
@@ -941,7 +1002,7 @@ class TestCombinedStatus:
         with patch.dict(sys.modules, {"AppKit": native}):
             app._update_title()
 
-        title = "Awaiting approval"
+        title = "Codex: approval"
         assert app.title == title
         native.NSImage.imageWithSystemSymbolName_accessibilityDescription_.assert_called_once_with(
             "hand.raised", title
@@ -965,7 +1026,7 @@ class TestSettings:
 
     def test_settings_button_sits_above_quit(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
-        assert app._settings_item.title == "Settings..."
+        assert app._settings_item.title == "Settings…"
         assert app._settings_item.callback == app._open_settings
         assert app._settings_item._menuitem.setImage_.call_args.args[0].isTemplate()
         app._build_menu()
@@ -991,7 +1052,7 @@ class TestSettings:
         }
         app._build_menu()
         builder.build_dynamic_items.assert_not_called()
-        assert builder.build_hook_items.call_args_list[0].args[0] is None
+        assert all(c.args[0] is None for c in builder.build_hook_items.call_args_list)
         assert cast(MockMenu, app.menu)._items == [app._settings_item, None, app._quit_item]
 
         app._settings = {**app._settings, "codex": True}
@@ -1012,7 +1073,7 @@ class TestSettings:
         assert get_title(app) == "Agents offline"
 
     def test_switch_change_is_saved_and_shown(self, mock_dependencies, saved):
-        from coding_agent_status_bar.core.settings import load_settings
+        from coding_agent_status_bar.core.settings import load_choices
 
         app = create_app_with_mocks(mock_dependencies)
         app._settings_window = MagicMock()
@@ -1021,8 +1082,8 @@ class TestSettings:
         app._on_setting_changed("refresh", False)
         assert app._settings["refresh"] is False
         assert json.loads(saved.read_text())["refresh"] is False
-        assert load_settings()["refresh"] is False
-        app._settings_window.update.assert_called_once_with(app._settings)
+        assert load_choices() == {"refresh": False}
+        assert app._settings_window.update.call_args.args[0]["refresh"] is False
         app._build_menu.assert_called_once_with()
         app._update_title.assert_called_once_with()
 
@@ -1030,11 +1091,13 @@ class TestSettings:
         app = create_app_with_mocks(mock_dependencies)
         app._build_menu = MagicMock()
         app._update_title = MagicMock()
-        with patch("coding_agent_status_bar.app.handlers.save_settings",
+        app._tell = MagicMock()
+        with patch("coding_agent_status_bar.app.handlers.save_choices",
                    side_effect=OSError("Read-only")), \
              patch("coding_agent_status_bar.app.handlers.error") as log_error:
             app._on_setting_changed("codex", False)
         log_error.assert_called_once()
+        app._tell.assert_called_once()
         assert app._settings["codex"] is False
         app._build_menu.assert_called_once_with()
 
@@ -1045,7 +1108,50 @@ class TestSettings:
             app._open_settings(None)
         window_class.assert_called_once_with(app._on_setting_changed)
         assert window_class.return_value.show.call_count == 2
-        window_class.return_value.show.assert_called_with(app._settings)
+        # The switches show their real state each time it opens.
+        assert window_class.return_value.update.call_count == 2
+
+    def test_special_switches_change_the_mac_not_the_settings_file(
+        self, mock_dependencies, saved, monkeypatch,
+    ):
+        handlers = sys.modules["coding_agent_status_bar.app.handlers"]
+        login = handlers.login_item
+        monkeypatch.setattr(login, "set_login_item", MagicMock())
+        monkeypatch.setattr(login, "login_state", lambda app_path: "blocked")
+        monkeypatch.setattr(handlers, "own_app_path", lambda: "/Apps/Status.app")
+        monkeypatch.setattr(handlers, "set_auto_launch", MagicMock())
+        monkeypatch.setattr(handlers, "auto_launches", lambda: False)
+        app = create_app_with_mocks(mock_dependencies)
+        app._settings_window = MagicMock()
+
+        app._on_setting_changed("login_item", True)
+        login.set_login_item.assert_called_once_with(True, "/Apps/Status.app")
+        values = app._settings_window.update.call_args
+        # The switch shows what macOS will do, not what was clicked.
+        assert values.args[0]["login_item"] is False and values.kwargs["login_blocked"] is True
+        assert values.args[0]["auto_launch"] is False
+
+        app._on_setting_changed("auto_launch", True)
+        handlers.set_auto_launch.assert_called_once_with(True)
+        assert not saved.exists() and app._choices == {}
+
+    def test_switch_that_cannot_be_changed_says_so(self, mock_dependencies, monkeypatch):
+        handlers = sys.modules["coding_agent_status_bar.app.handlers"]
+        monkeypatch.setattr(handlers, "set_auto_launch", MagicMock(side_effect=OSError("Read-only")))
+        app = create_app_with_mocks(mock_dependencies)
+        app._tell = MagicMock()
+        app._on_setting_changed("auto_launch", False)
+        app._tell.assert_called_once()
+
+    def test_open_window_follows_changes_made_elsewhere(self, mock_dependencies):
+        app = create_app_with_mocks(mock_dependencies)
+        app._settings_window = MagicMock()
+        app._settings_window.is_visible.return_value = False
+        app._ui_refresh(None)
+        app._settings_window.update.assert_not_called()
+        app._settings_window.is_visible.return_value = True
+        app._ui_refresh(None)
+        app._settings_window.update.assert_called_once()
 
     def test_window_failure_is_logged(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
@@ -1196,7 +1302,7 @@ class TestMonitorLoop:
             "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 0, working: 2, needing attention: 0)",
             "Status changed: 2 working (OpenCode sessions: 1, Codex sessions: 0, "
             "Claude Code sessions: 1, Cursor sessions: 0, Antigravity sessions: 0, working: 2, needing attention: 0)",
-            "Status changed: Awaiting answer (OpenCode sessions: 1, Codex sessions: 0, "
+            "Status changed: Claude: answer (OpenCode sessions: 1, Codex sessions: 0, "
             "Claude Code sessions: 1, Cursor sessions: 0, Antigravity sessions: 0, working: 2, needing attention: 1)",
             "Status changed: 2 working (OpenCode sessions: 1, Codex sessions: 0, "
             "Claude Code sessions: 0, Cursor sessions: 1, Antigravity sessions: 0, working: 2, needing attention: 0)",
@@ -1207,10 +1313,25 @@ class TestMonitorLoop:
         self._run(app, [self._state("IDLE", 7)], antigravity=[busy(question=True)])
         assert app._antigravity is not None and app._antigravity.sessions
         assert mock_dependencies["info"].call_args_list[-2].args[0] == (
-            "Status changed: Awaiting answer (OpenCode sessions: 1, Codex sessions: 0, "
+            "Status changed: Antigravity: answer (OpenCode sessions: 1, Codex sessions: 0, "
             "Claude Code sessions: 0, Cursor sessions: 0, Antigravity sessions: 1, working: 1, "
             "needing attention: 1)"
         )
+
+    def test_session_resumed_in_another_process_redraws(self, mock_dependencies):
+        """Its row would otherwise still bring the old process's app forward."""
+        from coding_agent_status_bar.core.models import HookState, State
+
+        def running_in(pid):
+            session = hook_session()
+            session.pid = pid
+            return HookState(running=True, sessions=[session])
+
+        app = create_app_with_mocks(mock_dependencies)
+        refreshes = self._run(
+            app, [State() for _ in range(3)], claude=[running_in(1), running_in(2), running_in(2)],
+        )
+        assert refreshes == [True, True, False]
 
     def test_title_change_redraws_menu_without_logging(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
@@ -1327,7 +1448,7 @@ class TestAdditionalCoverage:
         )
         app._state = State(instances=[Instance(port=-1, agents=[agent])], connected=True)
         app._update_title()
-        assert get_title(app) == "Awaiting answer"
+        assert get_title(app) == "OpenCode: answer"
 
         app._state = State(instances=[], connected=True)
         app._update_title()

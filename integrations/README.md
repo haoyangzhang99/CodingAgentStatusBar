@@ -73,8 +73,9 @@ loads the plugin once per project, so a flag on `globalThis` limits this to the 
 OpenCode process. If macOS doesn't know the app's ID yet, the plugin opens
 `~/Applications/Coding Agent Status Bar.app` directly. Failures are ignored.
 
-Creating `~/.config/coding-agent-status-bar/no-autolaunch` turns this off. Launching only happens on
-macOS; tests replace the launcher (`tests/coding-agent-status-bar-launch.test.mjs`).
+While `~/.config/coding-agent-status-bar/no-autolaunch` exists, this is off; **Open when an agent
+starts** in Settings creates and removes that file. Launching only happens on macOS; tests replace
+the launcher (`tests/coding-agent-status-bar-launch.test.mjs`).
 
 The installed file `~/.config/opencode/plugins/coding-agent-status-bar.js` only re-exports this file,
 so `git pull` updates the plugin the next time OpenCode starts.
@@ -243,7 +244,17 @@ Antigravity status files. It skips malformed files and files whose process has e
 counts as running while its desktop app (`com.openai.codex`, `com.anthropic.claudefordesktop`,
 `com.todesktop.230313mzl4w4u92`, `com.google.antigravity`) is open or any of its status files has a live process. Idle sessions are listed for 60 seconds, `ready` sessions aren't listed,
 and a `busy` session without an event for 15 minutes counts as idle unless it's waiting for an
-approval or an answer.
+approval or an answer. A file is also skipped if its process started after the file was written: then
+the session's process has exited and another one got its ID. 5 seconds of difference are allowed, for
+clock corrections.
+
+`src/coding_agent_status_bar/core/processes.py` finds the app a session runs in. From the recorded
+`pid`, it follows parent processes (through `sysctl`, which also sees other users' processes, such as
+the `login` that Terminal starts) until `NSRunningApplication` knows one as a regular app, one with a
+Dock icon. No app names are listed anywhere, and the hooks do no extra work for it. `launchd` started
+the servers of tmux and ssh, so there the walk ends without an app. Clicking a session walks again,
+then opens the app found by its path. If there's none, it opens the agent's desktop app, and if that
+fails too, an alert says so.
 
 `src/coding_agent_status_bar/core/monitor/bridge.py` reads the OpenCode snapshots. It skips files that are
 malformed, older than 15 seconds (or more than 5 seconds in the future, which allows for small clock

@@ -14,6 +14,7 @@ working, done, or waiting for the user. Read `DEVELOPMENT.md` for the layout.
   The plugin and the hooks must not write prompts, messages, tool arguments, tool output, or
   credentials.
 - Menu bar and dropdown icons are monochrome SF Symbol templates, except yellow for attention states.
+  List apps in the order of `APPS` in `core/apps.py`.
   Don't add emoji to menu text.
 
 ## Git Workflow

@@ -7,6 +7,7 @@ import time
 
 from ..models import Agent, Instance, SessionStatus, State, Tool
 from ..paths import config_dir, folder_name
+from ..processes import host_app, is_reused
 
 # Snapshot ages to accept, in milliseconds. OpenCode writes one every 2 seconds. One can seem to
 # come from the future when the Mac corrects its clock.
@@ -38,6 +39,10 @@ def read_bridge_instances() -> list[Instance]:
             ):
                 continue
             os.kill(pid, 0)
+            if is_reused(pid, updated):
+                continue
+            host = host_app(pid, updated)
+            host_name = host.name if host else ""
             agents = []
             for session in snapshot["sessions"]:
                 sid = session["id"]
@@ -62,9 +67,13 @@ def read_bridge_instances() -> list[Instance]:
                     if session["permission"] else [],
                     has_pending_ask_user=session["question"],
                     ask_user_title="OpenCode needs your answer" if session["question"] else "",
+                    pid=pid,
+                    updated=updated,
+                    host=host_name,
                 ))
             # Negative PIDs identify bridge instances; they are not HTTP ports.
             instance = instances.setdefault(pid, Instance(port=-pid))
+            instance.updated, instance.host = updated, host_name
             instance.agents.extend(agents)
             seen.update(agent.id for agent in agents)
         except (OSError, ValueError, KeyError, TypeError):

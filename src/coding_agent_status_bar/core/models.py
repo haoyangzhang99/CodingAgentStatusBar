@@ -35,8 +35,15 @@ class Agent:
     status: SessionStatus
     tools: list[Tool] = field(default_factory=list)
     parent_id: Optional[str] = None  # Parent session ID, for sub-agents
-    has_pending_ask_user: bool = False  # OpenCode is waiting for an answer
+    has_pending_ask_user: bool = False  # It's waiting for an answer
     ask_user_title: str = ""
+    pid: int = 0  # The process it runs in
+    updated: float = 0  # When that process was recorded; times are in milliseconds since 1970
+    host: str = ""  # The app its process runs in, such as a terminal; "" if there's none
+
+    @property
+    def needs_approval(self) -> bool:
+        return any(tool.may_need_permission for tool in self.tools)
 
     @property
     def is_subagent(self) -> bool:
@@ -49,6 +56,12 @@ class Instance:
 
     port: int
     agents: list[Agent] = field(default_factory=list)
+    updated: float = 0  # Like an Agent's
+    host: str = ""
+
+    @property
+    def pid(self) -> int:
+        return -self.port
 
     @property
     def agent_count(self) -> int:

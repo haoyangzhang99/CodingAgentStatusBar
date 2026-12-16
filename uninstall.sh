@@ -1,6 +1,6 @@
 #!/bin/bash
-# Remove Coding Agent Status Bar's app, plugin, Codex, Claude Code, Cursor and Antigravity hooks,
-# and status files.
+# Remove Coding Agent Status Bar's app, login item, plugin, Codex, Claude Code, Cursor and
+# Antigravity hooks, and status files.
 set -euo pipefail
 
 APP_NAME="Coding Agent Status Bar"
@@ -19,14 +19,15 @@ CONFIG_DIR="$CONFIG_HOME/coding-agent-status-bar"
 CONFIG_HOMES=("$CONFIG_HOME")
 [ "$CONFIG_HOME" = "$DEFAULT_CONFIG_HOME" ] || CONFIG_HOMES+=("$DEFAULT_CONFIG_HOME")
 LOG_DIR="$HOME/Library/Logs/CodingAgentStatusBar"
+LOGIN_ITEM="$HOME/Library/LaunchAgents/io.github.haoyangzhang99.CodingAgentStatusBar.plist"
 PURGE=0
 
 usage() {
     cat <<EOF
 Usage: ./uninstall.sh [--purge]
 
-Removes "$APP_NAME.app", the OpenCode plugin, the Codex, Claude Code, Cursor and
-Antigravity hooks, and live status files.
+Removes "$APP_NAME.app", its login item, the OpenCode plugin, the Codex, Claude Code,
+Cursor and Antigravity hooks, and live status files.
 
   --purge   Also delete logs and this folder's .venv.
 EOF
@@ -49,6 +50,12 @@ done
 if [ -d "$APP" ]; then
     rm -rf "$APP"
     echo "Removed $APP"
+fi
+
+# Launch at login, if you turned it on in Settings.
+if [ -e "$LOGIN_ITEM" ]; then
+    rm -f "$LOGIN_ITEM"
+    echo "Removed $LOGIN_ITEM"
 fi
 
 for config_home in "${CONFIG_HOMES[@]}"; do

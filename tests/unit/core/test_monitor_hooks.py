@@ -23,6 +23,9 @@ def app(request, tmp_path, monkeypatch):
     """(status folder, reader, desktop app bundle ID) for each app reported by hooks."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
+    # These tests are younger than some of the files they write.
+    monkeypatch.setattr(hooks, "is_reused", lambda pid, recorded: False)
+    monkeypatch.setattr(hooks, "host_app", lambda pid, recorded: None)
     path = tmp_path / ".config/coding-agent-status-bar" / request.param
     path.mkdir(parents=True)
     return (path, *APPS[request.param])
@@ -66,6 +69,7 @@ def test_approval_becomes_a_pending_tool(folder, read):
 def test_question_waits_for_an_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
+    monkeypatch.setattr(hooks, "is_reused", lambda pid, recorded: False)
     folder = tmp_path / ".config/coding-agent-status-bar/claude"
     folder.mkdir(parents=True)
     write(folder, question=True, age=16 * 60)
@@ -92,6 +96,31 @@ def test_newest_session_first(folder, read):
     write(folder, "old", age=20, directory="/a")
     write(folder, "new", age=1, directory="/b")
     assert [s.id for s in read().sessions] == ["new", "old"]
+
+
+def test_another_process_with_the_same_id_is_ignored(tmp_path, monkeypatch):
+    """After a restart, an unrelated process can have the ID in an old file. It started after the
+    file was written, so the session is over."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
+    folder = tmp_path / ".config/coding-agent-status-bar/claude"
+    folder.mkdir(parents=True)
+    write(folder, permission=True)
+    assert hooks.read_claude_state().running
+    write(folder, permission=True, age=24 * 60 * 60)
+    state = hooks.read_claude_state()
+    assert not state.running and state.sessions == []
+
+
+def test_session_knows_its_process_and_host(folder, read, monkeypatch):
+    host = MagicMock()
+    host.name = "Ghostty"
+    asked = []
+    monkeypatch.setattr(hooks, "host_app", lambda pid, recorded: asked.append((pid, recorded)) or host)
+    write(folder)
+    [session] = read().sessions
+    assert session.host == "Ghostty" and session.pid == os.getpid()
+    assert asked == [(session.pid, session.updated)]
 
 
 def test_exited_process_is_ignored(folder, read, monkeypatch):

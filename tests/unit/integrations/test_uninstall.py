@@ -53,6 +53,16 @@ def test_removes_everything_an_older_version_left(tmp_path):
     assert json.loads(settings.read_text()) == {"theme": "dark"}
 
 
+def test_removes_the_login_item(tmp_path):
+    folder = tmp_path / "Library/LaunchAgents"
+    folder.mkdir(parents=True)
+    login_item = folder / "io.github.haoyangzhang99.CodingAgentStatusBar.plist"
+    login_item.write_text("")
+    (folder / "com.example.other.plist").write_text("")
+    assert str(login_item) in uninstall(tmp_path).stdout
+    assert [path.name for path in folder.iterdir()] == ["com.example.other.plist"]
+
+
 def test_follows_the_config_variables_and_cleans_the_default_folders(tmp_path):
     fill(tmp_path / ".config")
     fill(tmp_path / "xdg")

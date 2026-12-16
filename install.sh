@@ -224,7 +224,7 @@ fi
 cat <<EOF
 
 Done. Next steps:
-  Fully quit OpenCode (Cmd+Q) and reopen it, so it loads the plugin.
+  For OpenCode: fully quit it (Cmd+Q) and reopen it, so it loads the plugin.
   Until then the dropdown shows "No OpenCode instances". After that, OpenCode
   opens "$APP_NAME" automatically whenever it starts.
 

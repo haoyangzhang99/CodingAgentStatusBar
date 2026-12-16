@@ -26,9 +26,10 @@ items.
 | `Codex working`, `Cursor working`, ... | Terminal | One session is working, in the app named |
 | `2 working`, `3 working`, ... | Terminal | Several sessions are working, added up across all apps |
 | `Done` | Checkmark | A session finished within the last minute, and nothing is working |
-| `Awaiting approval` | Hand (yellow) | An app is waiting for you to approve a request |
-| `Awaiting answer` | Question mark (yellow) | OpenCode, Claude Code or Antigravity asked you a question |
-| `Needs attention` | Exclamation mark (yellow) | An approval and a question are both pending |
+| `Claude: approval`, `Codex: approval`, ... | Hand (yellow) | The app named is waiting for you to approve a request |
+| `Claude: answer`, `Antigravity: answer`, ... | Question mark (yellow) | The app named asked you a question |
+| `Claude needs attention`, ... | Exclamation mark (yellow) | The app named is waiting for both |
+| `Needs attention` | Exclamation mark (yellow) | Several apps are waiting for you |
 | `Agents idle` | Terminal | At least one app is running, with no recent activity |
 | `Agents offline` | Terminal | None is running (OpenCode counts only once it has loaded the plugin) |
 
@@ -37,16 +38,37 @@ Cursor and Antigravity count as running while their desktop app is open, even if
 Claude app for chat. Cursor can show working and done, but not approvals or questions, and
 Antigravity can show questions but not approvals (see [Limitations](#limitations)).
 
-Click the item for a dropdown with **Show OpenCode**, **Show Codex**, **Show Claude**, **Show
-Cursor** and **Show Antigravity** (each brings that app to the front, or opens it), an
-**OpenCode**, a **Codex**, a **Claude Code**, a **Cursor** and an **Antigravity** section listing
-each recent session and what it's waiting for, **Refresh**, **Settings...**, and **Quit**. The
-Codex, Claude Code, Cursor and Antigravity sections appear only while those apps run.
+Click the item for a dropdown with:
 
-**Settings...** opens a window with a switch for each part of the dropdown: the OpenCode, Codex,
-Claude Code, Cursor and Antigravity sections, and the Show and Refresh buttons. Turning off an app
-also leaves it out of the menu bar status. Changes apply right away and are kept across restarts.
-**Refresh** checks every app again right away, instead of at the next check 2 seconds later.
+- **Show Claude**, **Show Codex**, **Show Antigravity**, **Show Cursor** and **Show OpenCode**, for
+  the desktop apps you have installed. Each brings that app to the front, or opens it.
+- A section per app listing each recent session and what it's waiting for. The Claude Code, Codex,
+  Antigravity and Cursor sections appear while those apps run, and the OpenCode section while
+  OpenCode is installed or running.
+- **Refresh**, which checks every app again right away instead of at the next check 2 seconds later,
+  **Settings…** and **Quit**.
+
+### Clicking a Session
+
+Clicking a session brings forward the app it runs in, whichever terminal, editor or desktop app that
+is; hold the pointer over the session to see which. **It brings the app forward, not a particular
+window or tab**, so with several windows open you may still have to pick the right one.
+
+If the session doesn't run inside an app, such as under tmux or over ssh, clicking it opens the
+agent's own desktop app instead. Without that either, the session is gray and can't be clicked.
+
+### Settings
+
+**Settings…** has a switch for each of these. Changes apply right away and are kept across restarts.
+
+- **Launch at login** opens the app in the background when you log in.
+- **Open when an agent starts** opens it when a session starts in any of the agents. It's on by
+  default.
+- **Sessions** and **Show button**, for each agent. Turning off an agent's sessions also leaves them
+  out of the menu bar status. A Show button is on by default only while its app is installed; your
+  own choice always wins.
+- **Refresh button** shows or hides **Refresh** in the dropdown.
+
 
 ## Requirements
 
@@ -74,7 +96,8 @@ defaults read /Applications/OpenCode.app/Contents/Info.plist CFBundleShortVersio
 ```
 
 With the wrong version, OpenCode's sessions never appear: the menu bar stays on `Agents offline`
-(or `Agents idle` while Codex, Claude Code, Cursor or Antigravity runs), and the dropdown shows `No OpenCode instances`.
+(or `Agents idle` while Codex, Claude Code, Cursor or Antigravity runs), and the dropdown shows
+`No OpenCode instances`.
 
 The `opencode-v1` branch is the last release that supports OpenCode 1, and new features are only
 added to `main`.
@@ -157,9 +180,10 @@ status bar app. The hooks apply to the Antigravity app, its IDE and its CLI.
 Keep the project folder where it is: the app, plugin, and hooks run from it. If you move the
 folder, run `./install.sh` again, then trust the updated Codex hooks in `/hooks`.
 
-To stop OpenCode, Codex, Claude Code, Cursor and Antigravity from opening the app, run
-`mkdir -p ~/.config/coding-agent-status-bar && touch ~/.config/coding-agent-status-bar/no-autolaunch`.
-Delete that file to turn it back on.
+To stop OpenCode, Codex, Claude Code, Cursor and Antigravity from opening the app, turn off **Open
+when an agent starts** in Settings. That creates the file
+`~/.config/coding-agent-status-bar/no-autolaunch`; if you made it yourself before, it still counts
+and the switch shows as off.
 
 ## Update
 
@@ -190,7 +214,7 @@ OpenCode, and in a new Codex session trust the renamed hooks in `/hooks`. Old lo
 ## Uninstall
 
 ```sh
-./uninstall.sh          # removes the app, plugin, hooks, and status files
+./uninstall.sh          # removes the app, login item, plugin, hooks, and status files
 ./uninstall.sh --purge  # also removes logs and .venv
 ```
 
@@ -213,6 +237,9 @@ connects to OpenCode.
   branch instead.
 - When OpenCode starts, the plugin opens the menu bar app in the background (once per OpenCode
   launch). If you quit the app, it stays closed until OpenCode starts again.
+- To find the app a session runs in, the status bar walks from the process its hook or plugin
+  recorded up through the parent processes to the first one that has a Dock icon. A process ID that
+  another process has taken over since then is recognized by its start time and ignored.
 - For Codex, hooks run on each Codex event (prompt submitted, tool started or finished, approval
   requested, turn finished or interrupted, session started or ended) and write one status file
   per Codex session to `~/.config/coding-agent-status-bar/codex/`. Sessions of a Codex process that
@@ -227,7 +254,9 @@ connects to OpenCode.
 - Antigravity works the same way, with status files in
   `~/.config/coding-agent-status-bar/antigravity/`, from its agent hooks (conversation started,
   model call started, question asked or answered, agent stopped).
-- Your Settings choices are kept in `~/.config/coding-agent-status-bar/settings.json`.
+- Your Settings choices are kept in `~/.config/coding-agent-status-bar/settings.json`. **Launch at
+  login** is the file
+  `~/Library/LaunchAgents/io.github.haoyangzhang99.CodingAgentStatusBar.plist`.
 
 Technical details are in [`integrations/README.md`](integrations/README.md).
 
@@ -263,6 +292,9 @@ Technical details are in [`integrations/README.md`](integrations/README.md).
   conversation ends, so a finished one shows as `Done` for a minute, like the others. A long tool
   call with no model calls around it counts as idle after 15 minutes. Conversations are titled by
   their project folder.
+- Clicking a session can't choose a window or tab, only the app. A terminal that keeps sessions alive
+  in a background process of its own counts as no app once that process no longer belongs to it, for
+  example after you restart the terminal.
 - On a crowded menu bar, macOS may hide the item behind the notch. Hold Command and drag it
   further right.
 - The app links against the Python that `install.sh` set up. If you delete uv's Python

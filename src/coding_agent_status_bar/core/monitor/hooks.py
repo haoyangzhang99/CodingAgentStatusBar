@@ -6,13 +6,11 @@ import math
 import os
 import time
 
+from ..apps import APPS_BY_KEY, App
 from ..models import Agent, HookState, SessionStatus, Tool
 from ..paths import config_dir, folder_name
+from ..processes import host_app, is_reused
 
-CODEX_BUNDLE_ID = "com.openai.codex"
-CLAUDE_BUNDLE_ID = "com.anthropic.claudefordesktop"
-CURSOR_BUNDLE_ID = "com.todesktop.230313mzl4w4u92"
-ANTIGRAVITY_BUNDLE_ID = "com.google.antigravity"
 # Finished sessions show as Done for a minute, like OpenCode sessions.
 DONE_RETENTION = 60_000
 # Some turns end without an event, so a session working this long without one is idle.
@@ -32,27 +30,28 @@ def app_running(bundle_id: str) -> bool:
 
 
 def read_codex_state() -> HookState:
-    return read_hook_state("codex", CODEX_BUNDLE_ID, "Codex")
+    return read_hook_state(APPS_BY_KEY["codex"])
 
 
 def read_claude_state() -> HookState:
-    return read_hook_state("claude", CLAUDE_BUNDLE_ID, "Claude Code")
+    return read_hook_state(APPS_BY_KEY["claude"])
 
 
 def read_cursor_state() -> HookState:
-    return read_hook_state("cursor", CURSOR_BUNDLE_ID, "Cursor")
+    return read_hook_state(APPS_BY_KEY["cursor"])
 
 
 def read_antigravity_state() -> HookState:
-    return read_hook_state("antigravity", ANTIGRAVITY_BUNDLE_ID, "Antigravity")
+    return read_hook_state(APPS_BY_KEY["antigravity"])
 
 
-def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
+def read_hook_state(app: App) -> HookState:
     """The app runs if its desktop app is open or a session's process is alive."""
+    name = app.name
     now = time.time() * 1000
     live = False
     recent: list[tuple[float, Agent]] = []
-    for path in (config_dir() / folder).glob("*.json"):
+    for path in (config_dir() / app.key).glob("*.json"):
         try:
             data = json.loads(path.read_text())
             pid, updated, directory = data["pid"], data["updated"], data["directory"]
@@ -73,6 +72,8 @@ def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
                 continue
             # Sessions of a process that has exited are over.
             os.kill(pid, 0)
+            if is_reused(pid, updated):
+                continue
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
         live = True
@@ -82,6 +83,7 @@ def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
             status = "idle"
         if status == "ready" or (status == "idle" and age > DONE_RETENTION):
             continue
+        host = host_app(pid, updated)
         recent.append((updated, Agent(
             id=path.stem,
             title=folder_name(directory) or name,
@@ -91,9 +93,12 @@ def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
             tools=[Tool(name="Approval required", permission_pending=True)] if permission else [],
             has_pending_ask_user=question,
             ask_user_title=f"{name} needs your answer" if question else "",
+            pid=pid,
+            updated=updated,
+            host=host.name if host else "",
         )))
     recent.sort(key=lambda item: item[0], reverse=True)
     return HookState(
-        running=live or app_running(bundle_id),
+        running=live or app_running(app.bundle_id),
         sessions=[agent for _, agent in recent],
     )

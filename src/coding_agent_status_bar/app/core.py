@@ -14,12 +14,13 @@ from typing import Optional
 
 import rumps
 
+from ..core.apps import installed_apps
 from ..core.models import Agent, HookState, State, SessionStatus
 from ..core.monitor.bridge import read_bridge_state
 from ..core.monitor.hooks import (
     read_antigravity_state, read_claude_state, read_codex_state, read_cursor_state,
 )
-from ..core.settings import load_settings, visible_states
+from ..core.settings import current_settings, load_choices, visible_states
 from ..ui.menu import MenuBuilder, tint_yellow
 from ..utils.logger import info, error, setup_logging
 
@@ -46,8 +47,9 @@ def status_for(
 ) -> tuple[str, str, bool]:
     """Return (menu bar label, SF Symbol name, needs attention) for all apps together.
 
-    Priority: approvals and questions, then working, done and idle. One working session shows
-    its app's name, such as "Codex working"; more show how many, such as "2 working".
+    Priority: approvals and questions, then working, done and idle. One app that needs you is
+    named, such as "Claude: approval", and so is one working session, such as "Codex working";
+    more show how many, such as "2 working".
     """
     if (state is None or not state.connected) and not any(
         hooks is not None and hooks.running for hooks in (codex, claude, cursor, antigravity)
@@ -62,14 +64,21 @@ def status_for(
         "Antigravity": hook_sessions(antigravity),
     }
     sessions = [s for app_sessions in apps.values() for s in app_sessions]
-    approval = any(tool.may_need_permission for s in sessions for tool in s.tools)
-    question = any(s.has_pending_ask_user for s in sessions)
-    if approval and question:
+    waiting = {
+        app: [s for s in app_sessions if s.needs_approval or s.has_pending_ask_user]
+        for app, app_sessions in apps.items()
+    }
+    waiting = {app: app_sessions for app, app_sessions in waiting.items() if app_sessions}
+    if len(waiting) > 1:
         return "Needs attention", "exclamationmark.circle", True
-    if approval:
-        return "Awaiting approval", "hand.raised", True
-    if question:
-        return "Awaiting answer", "questionmark.circle", True
+    for app, app_sessions in waiting.items():
+        approval = any(s.needs_approval for s in app_sessions)
+        question = any(s.has_pending_ask_user for s in app_sessions)
+        if approval and question:
+            return f"{app} needs attention", "exclamationmark.circle", True
+        if approval:
+            return f"{app}: approval", "hand.raised", True
+        return f"{app}: answer", "questionmark.circle", True
     busy = [
         (app, s) for app, app_sessions in apps.items()
         for s in app_sessions if s.status == SessionStatus.BUSY
@@ -93,7 +102,7 @@ def hook_fingerprint(hooks: Optional[HookState]) -> tuple:
         return ()
     return (hooks.running,) + tuple(
         (
-            s.id, s.full_dir, s.status, s.has_pending_ask_user,
+            s.id, s.full_dir, s.status, s.has_pending_ask_user, s.pid, s.host,
             tuple(t.may_need_permission for t in s.tools),
         )
         for s in hooks.sessions
@@ -107,6 +116,7 @@ def state_fingerprint(state: Optional[State]) -> tuple:
     return (state.connected,) + tuple(
         (
             inst.port,
+            inst.host,
             agent.id,
             agent.title,
             agent.full_dir,
@@ -117,7 +127,7 @@ def state_fingerprint(state: Optional[State]) -> tuple:
         )
         for inst in state.instances
         for agent in inst.agents
-    )
+    ) + tuple((inst.port, inst.host) for inst in state.instances if not inst.agents)
 
 
 def status_summary(
@@ -135,10 +145,7 @@ def status_summary(
     )
     sessions = opencode + codex_list + claude_list + cursor_list + antigravity_list
     busy = sum(s.status == SessionStatus.BUSY and not s.is_subagent for s in sessions)
-    attention = sum(
-        s.has_pending_ask_user or any(t.may_need_permission for t in s.tools)
-        for s in sessions
-    )
+    attention = sum(s.has_pending_ask_user or s.needs_approval for s in sessions)
     return (
         f"{title} (OpenCode sessions: {len(opencode)}, Codex sessions: {len(codex_list)}, "
         f"Claude Code sessions: {len(claude_list)}, Cursor sessions: {len(cursor_list)}, "
@@ -178,7 +185,9 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         self._port_names: dict[int, str] = {}
         self._PORT_NAMES_LIMIT = 50
         # Replaced, never changed in place; guarded by _state_lock.
-        self._settings: dict[str, bool] = load_settings()
+        self._choices: dict[str, bool] = load_choices()
+        self._installed: frozenset[str] = installed_apps()
+        self._settings: dict[str, bool] = current_settings(self._choices, self._installed)
         self._settings_window = None
 
         # Menu builder
@@ -204,12 +213,24 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
             if item is not None and window is not None:
                 info(f"Menu bar ready: visible={item.isVisible()}, frame={window.frame()}")
                 self._menu_bar_logged = True
+        self._check_installed()
+        if self._settings_window is not None and self._settings_window.is_visible():
+            self._update_settings_window()
         if self._needs_refresh:
             # Clear the flag first: a change the monitor finds while the menu is being built
             # sets it again, so the next tick draws it instead of it being lost.
             self._needs_refresh = False
             self._build_menu()
             self._update_title()
+
+    def _check_installed(self):
+        """Notice an app that was installed or removed, which changes the Show buttons."""
+        installed = installed_apps()
+        if installed != self._installed:
+            with self._state_lock:
+                self._installed = installed
+                self._settings = current_settings(self._choices, installed)
+            self._needs_refresh = True
 
     def _update_title(self):
         """Update the compact status label and native menu bar presentation."""
