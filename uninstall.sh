@@ -61,6 +61,8 @@ if [ -d "$APP" ]; then
     rm -rf "$APP"
     echo "Removed $APP"
 fi
+# Left by an install that was stopped at once.
+rm -rf "$HOME/Applications/.$EXEC_NAME-previous-".*.app
 
 # Launch at login, if you turned it on in Settings.
 if [ -e "$LOGIN_ITEM" ]; then

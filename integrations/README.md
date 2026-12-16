@@ -10,7 +10,8 @@ and sets them up for the agents you have.
 and checks that it starts. Only then does it trade places with the installed copy, in one step
 (`renamex_np` with `RENAME_SWAP`), so a hook that runs at that moment always finds its script. If
 anything fails up to the point where the new app is in place and starts, the previous copy and app are
-put back. Since the paths stay the same, hook commands don't change from one version to the next, and
+put back. What's put back follows from what's on disk, so this also works when the installer is stopped
+between two steps. If some hooks can't be moved to a new `XDG_DATA_HOME`, the old copy stays. Since the paths stay the same, hook commands don't change from one version to the next, and
 Codex keeps trusting them.
 
 Claude Code hooks are also updated and removed in every other `~/.claude*` folder that has them.

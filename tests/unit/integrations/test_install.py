@@ -248,7 +248,9 @@ def test_reinstalling_from_the_installed_copy_keeps_hooks_running(home):
     home.check_no_leftovers()
 
 
-@pytest.mark.parametrize("problem", ["download", "build", "app", "killed"])
+@pytest.mark.parametrize(
+    "problem", ["download", "build", "app", "killed", "killed after the swap", "killed after the move"],
+)
 def test_failed_install_leaves_the_previous_version(home, problem):
     home.install("--no-launch")
     files = {path: path.read_bytes() for path in home.hooks_files.values()}
@@ -260,10 +262,16 @@ def test_failed_install_leaves_the_previous_version(home, problem):
         (home.clone / "integrations/launcher.m").write_text("not a program")
     elif problem == "app":
         # The very last step: everything else is in place already.
-        home.command("mv", 'case "$1" in */.coding*.app) [ "${1##*/}" = old.app ] || exit 1;; esac; '
-                           'exec /bin/mv "$@"')
-    else:
+        home.command("mv", 'case "$1" in */.coding*.app) exit 1;; esac; exec /bin/mv "$@"')
+    elif problem == "killed":
         home.command("codesign", "kill -TERM $PPID; sleep 1")
+    else:
+        # Stopped between two steps: the files are swapped, and the previous app is set aside or
+        # not yet.
+        app = home.path / APP
+        before = "after the swap" in problem
+        home.command("mv", f'if [ "$1" = "{app}" ]; then {"" if before else "/bin/mv \"$@\"; "}'
+                           'kill -TERM $PPID; sleep 1; exit 1; fi; exec /bin/mv "$@"')
     result = home.install(check=False)
     assert result.returncode != 0
     assert "still works" in result.stderr
@@ -272,6 +280,19 @@ def test_failed_install_leaves_the_previous_version(home, problem):
     assert {path: path.read_bytes() for path in home.hooks_files.values()} == files
     home.check_works()
     home.check_no_leftovers()
+
+
+def test_leftovers_of_a_killed_install_are_removed_unless_they_may_be_needed(home):
+    home.install("--no-launch")
+    share = home.path / ".local/share"
+    stale, keep, recent = (share / f".coding-agent-status-bar.{name}" for name in ("aaaaaa", "bbbbbb", "cccccc"))
+    for folder in (stale, keep, recent):
+        (folder / "new").mkdir(parents=True)
+    (keep / "previous").mkdir()
+    for folder in (stale, keep):
+        os.utime(folder, (time.time() - 7200,) * 2)
+    home.install("--no-launch", source=home.data)
+    assert not stale.exists() and keep.exists() and recent.exists()
 
 
 def test_failed_first_install_leaves_nothing(home):

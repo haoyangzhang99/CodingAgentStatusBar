@@ -84,48 +84,55 @@ stop_installed_app() {
 }
 
 # Put a folder in place of another one. The two trade places in a single step, so a hook that runs
-# meanwhile always finds its script. Without an existing folder, it's just moved there.
-# Usage: swap <python> <new folder> <folder to replace>
+# meanwhile always finds its script. Without an existing folder, it's just moved there. Some file
+# systems, such as network ones, can't do that; there the one to replace is moved to <aside> first.
+# Usage: swap <new folder> <folder to replace> <aside>
 swap() {
-    "$1" -I -S - "$2" "$3" <<'EOF'
+    /usr/bin/python3 -I -S - "$@" <<'EOF'
 import ctypes, os, sys
 
-new, old = map(os.fsencode, sys.argv[1:])
+new, old, aside = map(os.fsencode, sys.argv[1:])
 RENAME_SWAP = 2
 if not os.path.lexists(old):
     os.rename(new, old)
 elif ctypes.CDLL(None).renamex_np(new, old, RENAME_SWAP) != 0:
-    # Some file systems, such as network ones, can't do that.
-    aside = new + b".aside"
     os.rename(old, aside)
-    try:
-        os.rename(new, old)
-    except OSError:
-        os.rename(aside, old)
-        raise
+    os.rename(new, old)
     os.rename(aside, new)
 EOF
 }
 
 # Runs however the script ends. Unless the new version is in place, the previous one is put back.
+# What's put back follows from what's on disk, not from what the script got to record, so that it
+# also works when the script is stopped halfway through a step.
 WORK=""
 WAS_RUNNING=0
 HAD_DATA=0
+HAD_APP=0
 RAN_FROM_PROJECT=0
-DATA_REPLACED=0
-APP_REPLACED=0
+REPLACING=0
 COMPLETE=0
 put_back() {
-    if [ "$APP_REPLACED" = 1 ]; then
+    [ "$REPLACING" = 1 ] || return 0
+    # The app. Moving it aside is a rename within one folder, so it's either still in place or
+    # entirely there.
+    if [ -d "$OLD_APP" ]; then
+        rm -rf "$APP" && mv "$OLD_APP" "$APP" || return 1
+    elif [ "$HAD_APP" = 0 ]; then
         rm -rf "$APP"
-        if [ -d "$WORK/old.app" ]; then mv "$WORK/old.app" "$APP" || return 1; fi
     fi
-    if [ "$DATA_REPLACED" = 1 ]; then
-        if [ "$HAD_DATA" = 1 ]; then
-            swap "$WORK/new/.venv/bin/python" "$WORK/new" "$DATA_DIR" || return 1
+    # The files. The new copy has a mark of its own until it's complete.
+    if [ -e "$DATA_DIR/$MARK" ]; then
+        if [ -e "$NEW" ]; then
+            # Swapped: the previous copy is where the new one was built.
+            swap "$NEW" "$DATA_DIR" "$ASIDE" || return 1
+        elif [ -e "$ASIDE" ]; then
+            rm -rf "$DATA_DIR" && mv "$ASIDE" "$DATA_DIR" || return 1
         else
             rm -rf "$DATA_DIR"
         fi
+    elif [ -e "$ASIDE" ] && [ ! -e "$DATA_DIR" ]; then
+        mv "$ASIDE" "$DATA_DIR" || return 1
     fi
 }
 finish() {
@@ -166,11 +173,22 @@ esac
 # Everything is built and checked in a folder next to the installed copy, then swapped in.
 step "Copying the app's files"
 mkdir -p "$DATA_HOME" "$APP_DIR"
-# Left by an install that was killed.
-find "$DATA_HOME" -maxdepth 1 -name ".coding-agent-status-bar.??????" -mmin +60 -exec rm -rf {} +
+# Left by an install that was killed at once, which can't put anything back. Leave one that may
+# still hold the previous version, or the files of one that is still running.
+for folder in "$DATA_HOME"/.coding-agent-status-bar.??????; do
+    [ -d "$folder" ] && [ -n "$(find "$folder" -maxdepth 0 -mmin +60)" ] || continue
+    if [ -d "$DATA_DIR" ] && [ ! -e "$DATA_DIR/.new-${folder##*/}" ] && [ ! -e "$folder/previous" ]; then
+        rm -rf "$folder"
+    fi
+done
 WORK="$(mktemp -d "$DATA_HOME/.coding-agent-status-bar.XXXXXX")"
 NEW="$WORK/new"
+ASIDE="$WORK/previous"
+MARK=".new-${WORK##*/}"
+# In the same folder, so that moving it aside is a single rename.
+OLD_APP="$APP_DIR/.$EXEC_NAME-previous-${WORK##*/}.app"
 mkdir -p "$NEW/assets"
+touch "$NEW/$MARK"
 for name in src integrations pyproject.toml uv.lock README.md LICENSE install.sh uninstall.sh; do
     cp -R "$REPO/$name" "$NEW/$name"
 done
@@ -249,19 +267,21 @@ build_launcher "$DATA_DIR/.venv/bin/python"
 
 step "Installing to $DATA_DIR"
 if [ -e "$DATA_DIR" ] || [ -L "$DATA_DIR" ]; then HAD_DATA=1; fi
-stop_installed_app "$APP" "$EXEC_NAME"
-swap "$PY" "$NEW" "$DATA_DIR"
-DATA_REPLACED=1
-PY="$DATA_DIR/.venv/bin/python"
-if [ -d "$APP" ]; then
+if [ -e "$APP" ]; then
+    HAD_APP=1
     # Versions before 1.0 ran from the project folder.
     if [ "$HAD_DATA" = 0 ]; then RAN_FROM_PROJECT=1; fi
-    mv "$APP" "$WORK/old.app"
 fi
-APP_REPLACED=1
+stop_installed_app "$APP" "$EXEC_NAME"
+REPLACING=1
+swap "$NEW" "$DATA_DIR" "$ASIDE"
+PY="$DATA_DIR/.venv/bin/python"
+if [ "$HAD_APP" = 1 ]; then mv "$APP" "$OLD_APP"; fi
 mv "$STAGE" "$APP"
 "$APP/Contents/MacOS/$EXEC_NAME" --check >/dev/null || fail "The app failed its self-check."
 COMPLETE=1
+rm -f "$DATA_DIR/$MARK"
+rm -rf "$OLD_APP"
 # An agent that started meanwhile may have opened the old version again.
 stop_installed_app "$APP" "$EXEC_NAME"
 echo "Installed $APP"
@@ -304,6 +324,7 @@ if [ "$CONFIG_HOME" != "$DEFAULT_CONFIG_HOME" ] && [ -d "$OLD_CONFIG_DIR" ]; the
 fi
 
 NEXT=()
+HOOKS_FAILED=0
 next_step() {
     local line
     for line in ${NEXT[@]+"${NEXT[@]}"}; do [ "$line" != "$1" ] || return 0; done
@@ -315,6 +336,7 @@ add_hooks() {
     local output
     if ! output="$("$PY" "$DATA_DIR/integrations/coding-agent-status-bar-$2.py" install)"; then
         warn "Could not add the $1 hooks. The rest of the status bar still works."
+        HOOKS_FAILED=1
         return
     fi
     printf '%s\n' "$output"
@@ -378,9 +400,14 @@ if opencode_found || grep -qs "$MARKER" "$PLUGIN"; then
     fi
 fi
 
-# A copy from before you set XDG_DATA_HOME. Nothing uses it anymore.
-if [ "$DATA_HOME" != "$DEFAULT_DATA_HOME" ]; then
-    rm -rf "$DEFAULT_DATA_HOME/coding-agent-status-bar"
+# A copy from before you set XDG_DATA_HOME. Nothing uses it anymore, unless hooks couldn't be moved.
+OLD_DATA_DIR="$DEFAULT_DATA_HOME/coding-agent-status-bar"
+if [ "$DATA_HOME" != "$DEFAULT_DATA_HOME" ] && [ -d "$OLD_DATA_DIR" ]; then
+    if [ "$HOOKS_FAILED" = 0 ]; then
+        rm -rf "$OLD_DATA_DIR"
+    else
+        warn "Kept $OLD_DATA_DIR, since some hooks may still run from there."
+    fi
 fi
 
 if [ "$LAUNCH" = 1 ]; then
