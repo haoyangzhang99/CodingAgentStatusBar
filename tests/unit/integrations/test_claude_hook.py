@@ -99,6 +99,44 @@ class TestEvents:
         run(home, "post", payload=asks)
         assert flags(home) == ("busy", False, False)
 
+    def test_the_same_approval_reported_again_keeps_its_time(self, home):
+        """Claude Code also sends a notification about it a few seconds later, when a parallel tool
+        may have cleared the approval."""
+        run(home, "prompt", payload=PAYLOAD)
+        run(home, "permission", payload=PAYLOAD)
+        asked = status(home)["asked"]
+        for event, payload in (
+            ("notify", notify("permission_prompt")), ("pre", PAYLOAD), ("post", PAYLOAD),
+            ("notify", notify("permission_prompt")),
+        ):
+            run(home, event, payload=payload)
+            assert status(home)["asked"] == asked
+        assert flags(home) == ("busy", True, False)
+
+        # A new request gets a new time, also right after the last one.
+        run(home, "permission", payload=PAYLOAD)
+        assert status(home)["asked"] > asked
+        for event in ("prompt", "stop"):
+            run(home, event, payload=PAYLOAD)
+            assert "asked" not in status(home)
+
+    def test_a_question_is_one_request(self, home):
+        asks = {**PAYLOAD, "tool_name": "AskUserQuestion"}
+        run(home, "pre", payload=asks)
+        asked = status(home)["asked"]
+        run(home, "post", payload=PAYLOAD)
+        run(home, "permission", payload=asks)
+        assert status(home)["asked"] == asked and flags(home) == ("busy", False, True)
+        run(home, "post", payload=asks)
+        run(home, "pre", payload=asks)
+        assert status(home)["asked"] > asked
+
+    def test_a_dialog_is_a_new_request(self, home):
+        run(home, "permission", payload=PAYLOAD)
+        asked = status(home)["asked"]
+        run(home, "notify", payload=notify("elicitation_dialog"))
+        assert status(home)["asked"] > asked
+
     @pytest.mark.parametrize("kind,expected", [
         ("permission_prompt", ("busy", True, False)),
         ("elicitation_dialog", ("busy", False, True)),
@@ -115,10 +153,12 @@ class TestEvents:
         run(home, "notify", payload=notify("idle_prompt"))
         assert flags(home) == ("ready", False, False)
 
-    def test_idle_notification_keeps_a_finished_turn(self, home):
+    @pytest.mark.parametrize("kind", ["idle_prompt", "permission_prompt"])
+    def test_late_notification_keeps_a_finished_turn(self, home, kind):
+        run(home, "permission", payload=PAYLOAD)
         run(home, "stop", payload=PAYLOAD)
         before = status(home)
-        run(home, "notify", payload=notify("idle_prompt"))
+        run(home, "notify", payload=notify(kind))
         assert status(home) == before
 
     def test_failed_turn_ends_like_stop(self, home):

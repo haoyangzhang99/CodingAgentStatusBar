@@ -47,11 +47,12 @@ Snapshot format:
 {"version": 1, "pid": 1234, "updated": 1790000000000, "directory": "/path/to/project",
  "sessions": [{"id": "ses_...", "title": "...", "directory": "/path/to/project",
                "parentID": "ses_...", "status": "busy", "tools": [],
-               "question": false, "permission": true}]}
+               "question": false, "permission": true, "asked": 1790000000000}]}
 ```
 
-`parentID` appears only for sub-agent sessions. `tools` is always empty: tool names and
-arguments are never exported.
+`parentID` appears only for sub-agent sessions. `asked` is when a waiting session made its latest
+request, and `finished`, for an idle one, when its last run ended; the app notifies you once for
+each. `tools` is always empty: tool names and arguments are never exported.
 
 Behavior details:
 
@@ -130,7 +131,8 @@ A standalone script that works like the Codex one, run as
 `<repo>/.venv/bin/python -I -S coding-agent-status-bar-claude.py <argument> || true`. The `|| true`
 matters: if Python can't start the script (moved, deleted, or denied by macOS privacy protection) it
 exits 2, and a `UserPromptSubmit` or `PreToolUse` hook that exits 2 blocks your prompt or Claude's
-tool call. Claude Code reports more than Codex, so its status files add `"question": true` while Claude waits for an answer:
+tool call. Claude Code reports more than Codex, so its status files add `"question": true` while Claude
+waits for an answer, and `"asked"`, when it last asked you for something in the current turn:
 
 | Claude Code event | Argument | Status file |
 |---|---|---|
@@ -138,14 +140,17 @@ tool call. Claude Code reports more than Codex, so its status files add `"questi
 | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `prompt`, `post` | `busy`, approval and question cleared |
 | `PreToolUse` | `pre` | `busy`, keeping a pending approval or question; `AskUserQuestion` sets the question |
 | `PermissionRequest` | `permission` | `busy`, waiting for approval (or for an answer, for `AskUserQuestion`) |
-| `Notification` | `notify` | `permission_prompt`: waiting for approval; `elicitation_dialog`, `elicitation_url_dialog`: waiting for an answer; `idle_prompt`: `ready` unless the turn already finished |
+| `Notification` | `notify` | `permission_prompt`: waiting for approval, unless the turn already finished; `elicitation_dialog`, `elicitation_url_dialog`: waiting for an answer; `idle_prompt`: `ready` unless the turn already finished |
 | `Stop`, `StopFailure` | `stop` | `idle` |
 | `SessionEnd` | `end` | Deleted |
 
-`PreToolUse` keeps pending flags because a sub-agent's tools can start while the main session
-waits for you. Pressing Esc fires no event, so `idle_prompt`, which Claude Code sends about a
-minute after a turn ends, clears interrupted turns; it never resets a `Done` that is already
-showing.
+`PreToolUse` keeps pending flags because a sub-agent's tools can start while the main session waits
+for you. `asked` changes only with a new request. Claude Code reports some requests again: a
+question as a tool and then as a permission request, and an approval once more as a notification a
+few seconds later, when a parallel tool may have cleared the flag. Those keep the time of the first
+report, so the app doesn't announce the same wait twice. Pressing Esc fires no event, so
+`idle_prompt`, which Claude Code sends about a minute after a turn ends, clears interrupted turns;
+it never resets a `Done` that is already showing.
 
 `install` adds one hook group per event to the end of the `hooks` object in
 `~/.claude/settings.json`, keeping every other setting and the file's permissions, and backs the
@@ -223,7 +228,8 @@ Antigravity reads every hook's answer from its output, so the script always exit
 Python can't start the script, the `printf` after `||` gives the same answer. The tool hooks match
 only `ask_question`, so other tool calls don't wait for this script, and it never answers for a
 tool that may need your approval. Each conversation writes
-`~/.config/coding-agent-status-bar/antigravity/<conversation id>.json` in the Claude Code format;
+`~/.config/coding-agent-status-bar/antigravity/<conversation id>.json` in the Claude Code format, with
+`asked` only while a question is pending;
 `permission` is always `false` because Antigravity sends no event while it waits for an approval.
 `directory` is the conversation's first workspace folder, or `cwd` without one. Events from a
 subagent, whose `rootConversationId` differs from its `conversationId` (Antigravity 2.38 and
@@ -255,6 +261,12 @@ Dock icon. No app names are listed anywhere, and the hooks do no extra work for 
 the servers of tmux and ssh, so there the walk ends without an app. Clicking a session walks again,
 then opens the app found by its path. If there's none, it opens the agent's desktop app, and if that
 fails too, an alert says so.
+
+`src/coding_agent_status_bar/core/events.py` compares each reading with the one before to find new
+requests and finished turns. It tells them apart by time: `asked` (for Codex, `updated`) and, for a
+finished turn, `updated` of an `idle` file. So a wait that's missing from a reading and comes back
+isn't new, while an approval right after another one is. What's there when the app starts, or from
+before you turned a switch on, isn't announced.
 
 `src/coding_agent_status_bar/core/monitor/bridge.py` reads the OpenCode snapshots. It skips files that are
 malformed, older than 15 seconds (or more than 5 seconds in the future, which allows for small clock

@@ -23,9 +23,10 @@ def current(installed=ALL):
     return settings.current_settings(settings.load_choices(), installed)
 
 
-def test_everything_is_on_until_turned_off(saved):
+def test_everything_but_notifications_is_on_until_turned_off(saved):
     assert settings.load_choices() == {}
-    assert all(current().values())
+    values = current()
+    assert {key for key, on in values.items() if not on} == {"notify_attention", "notify_done"}
 
 
 def test_show_buttons_follow_what_is_installed(saved):
@@ -90,7 +91,7 @@ def test_an_older_version_can_read_the_file(saved):
     # On is a choice only against the default.
     ({"show_cursor": False}, "show_cursor", True, ALL, {}),
     ({"show_cursor": False}, "show_cursor", True, {"claude"}, {"show_cursor": True}),
-    ({"cursor": False}, "refresh", False, ALL, {"cursor": False, "refresh": False}),
+    ({"cursor": False}, "notify_done", True, ALL, {"cursor": False, "notify_done": True}),
 ])
 def test_flipping_a_switch(before, key, enabled, installed, after):
     assert settings.choose(before, key, enabled, installed) == after
@@ -193,12 +194,19 @@ assert {key for key in switches if on(key)} == {key for key, value in values.ite
 assert all(switch.isEnabled() for switch in switches.values())
 missing = [key for key, field in window._not_installed.items() if not field.isHidden()]
 assert missing == ["antigravity", "cursor", "opencode"], missing
+assert window._note.stringValue() == ui.NOTIFICATION_NOTE
 
-window.update(values, installed, login_blocked=True)
+window.update(values, installed, login_blocked=True, notifications_denied=True)
 assert window._helps["login_item"].stringValue() == ui.LOGIN_BLOCKED
+assert window._note.stringValue() == ui.NOTIFICATIONS_DENIED
 
-window.update(values, installed, login_available=False)
-assert {key for key, switch in switches.items() if not switch.isEnabled()} == {"login_item"}
+window.update(values, installed, notifications_unanswered=True)
+assert window._note.stringValue() == ui.NOTIFICATIONS_UNANSWERED
+
+window.update(values, installed, login_available=False, notifications_available=False)
+assert {key for key, switch in switches.items() if not switch.isEnabled()} == {
+    "login_item", "notify_attention", "notify_done",
+}
 assert window._helps["login_item"].stringValue() == ui.INSTALLED_APP_ONLY
 
 switch = switches["refresh"]

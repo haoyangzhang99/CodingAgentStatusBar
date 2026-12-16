@@ -92,6 +92,16 @@ class TestEvents:
         run(home, "answered", payload={**QUESTION, "hookEventName": "PostToolUse"})
         assert status(home)["question"] is False and status(home)["status"] == "busy"
 
+    def test_time_of_the_question_stays_until_it_is_answered(self, home):
+        run(home, "ask", payload=QUESTION)
+        asked = status(home)["asked"]
+        run(home, "turn", payload=PAYLOAD)
+        assert status(home)["asked"] == asked
+        run(home, "answered", payload=QUESTION)
+        assert "asked" not in status(home)
+        run(home, "ask", payload=QUESTION)
+        assert status(home)["asked"] > asked
+
     def test_stop_clears_a_question(self, home):
         run(home, "ask", payload=QUESTION)
         run(home, "stop", payload={**PAYLOAD, "terminationReason": "USER_CANCELED"})

@@ -39,6 +39,8 @@ class Agent:
     ask_user_title: str = ""
     pid: int = 0  # The process it runs in
     updated: float = 0  # When that process was recorded; times are in milliseconds since 1970
+    asked: float = 0  # When it last asked for an approval or an answer; 0 if unknown
+    finished: float = 0  # When it last finished working; 0 if unknown
     host: str = ""  # The app its process runs in, such as a terminal; "" if there's none
 
     @property

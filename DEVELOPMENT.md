@@ -17,8 +17,8 @@ make run                    # run the menu bar app from this folder
 make run-debug              # same, with debug logs printed to the terminal
 ```
 
-To test your changes as the installed app instead, run `./install.sh` again. Launch at login only
-works there: from source, its switch is disabled.
+To test your changes as the installed app instead, run `./install.sh` again. Launch at login and
+notifications only work there: from source, their switches are disabled.
 
 ## Project Layout
 
@@ -36,6 +36,7 @@ The whole app is these parts:
 | `src/coding_agent_status_bar/core/monitor/hooks.py` | Reads Codex, Claude Code, Cursor and Antigravity status files into app state |
 | `src/coding_agent_status_bar/core/apps.py` | The agents in the order they're listed, and which desktop apps are installed |
 | `src/coding_agent_status_bar/core/processes.py` | Finds the app a session runs in, for clicking it |
+| `src/coding_agent_status_bar/core/events.py` | What to notify about, once per request or finished turn |
 | `src/coding_agent_status_bar/core/settings.py` | What you chose in Settings, and saving that |
 | `src/coding_agent_status_bar/core/login_item.py` | Launch at login |
 | `src/coding_agent_status_bar/core/paths.py` | The folder shared with the plugin and the hooks |
@@ -43,6 +44,7 @@ The whole app is these parts:
 | `src/coding_agent_status_bar/app/` | Menu bar app: status label, icons, dropdown, polling loop |
 | `src/coding_agent_status_bar/ui/menu.py` | Builds the dropdown's session rows |
 | `src/coding_agent_status_bar/ui/settings.py` | The Settings window and its switches |
+| `src/coding_agent_status_bar/ui/notifications.py` | Sends macOS notifications and knows whether they're allowed |
 | `src/coding_agent_status_bar/utils/logger.py` | Logging |
 | `tools/pycode/` | Code navigation and quality CLI for development (see `.opencode/AGENTS.md`) |
 | `install.sh`, `uninstall.sh` | Build, install, and remove the app and plugin |
@@ -61,7 +63,7 @@ original repository and in this repository's Git history.
 ## Tests
 
 ```sh
-make test                   # Python tests (about 660) and plugin tests
+make test                   # Python tests (about 740) and plugin tests
 make lint                   # ruff (including integrations/) and shellcheck
 ```
 

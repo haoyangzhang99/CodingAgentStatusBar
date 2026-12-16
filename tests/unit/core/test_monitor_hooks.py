@@ -123,6 +123,19 @@ def test_session_knows_its_process_and_host(folder, read, monkeypatch):
     assert asked == [(session.pid, session.updated)]
 
 
+@pytest.mark.parametrize("changes,asked,finished", [
+    ({"asked": 5}, 0, False),                        # Answered
+    ({"permission": True, "asked": 5}, 5, False),
+    ({"permission": True}, None, False),             # Codex: when the file was written
+    ({"status": "idle"}, 0, True),
+])
+def test_session_knows_when_it_asked_or_finished(folder, read, changes, asked, finished):
+    write(folder, **changes)
+    [session] = read().sessions
+    assert session.asked == (session.updated if asked is None else asked)
+    assert session.finished == (session.updated if finished else 0)
+
+
 def test_exited_process_is_ignored(folder, read, monkeypatch):
     def dead(*args):
         raise ProcessLookupError
@@ -135,6 +148,7 @@ def test_exited_process_is_ignored(folder, read, monkeypatch):
 @pytest.mark.parametrize("change", [
     {"version": 2}, {"pid": -1}, {"pid": "1"}, {"updated": "now"}, {"updated": float("inf")},
     {"status": "other"}, {"permission": "yes"}, {"question": 1}, {"directory": None},
+    {"asked": "now"}, {"asked": float("nan")},
 ])
 def test_invalid_file_is_ignored(folder, read, change):
     write(folder, **change)

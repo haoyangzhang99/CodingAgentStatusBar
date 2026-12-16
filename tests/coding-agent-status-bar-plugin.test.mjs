@@ -154,10 +154,13 @@ if (!process.env.MONITOR_PLUGIN_TEST_CHILD) {
       event("form.created", { form: { id: "form", sessionID: "active", title: "secret prompt", fields: [] } }),
       event("permission.asked", { id: "perm", sessionID: "active", action: "bash", resources: ["secret arguments"] }),
     );
-    assert.deepEqual(await snapshot(), {
+    const data = await snapshot();
+    const { asked } = data.sessions[0];
+    assert.ok(asked > 0 && asked <= Date.now());
+    assert.deepEqual(data, {
       version: 1, pid: process.pid, updated: Date.now(), directory,
       sessions: [{ id: "active", title: "Session", directory, parentID: "parent", status: "retry",
-        tools: [], question: true, permission: true }],
+        tools: [], question: true, permission: true, asked }],
     });
     assert.equal((await stat(parent)).mode & 0o777, 0o700);
     assert.equal((await stat(filename())).mode & 0o777, 0o600);
@@ -192,6 +195,38 @@ if (!process.env.MONITOR_PLUGIN_TEST_CHILD) {
     assert.equal((await snapshot()).sessions[0].status, "idle");
     await send(t, stream, event("session.deleted", { sessionID: "s" }));
     assert.deepEqual((await snapshot()).sessions, []);
+  });
+
+  test("says when a session last asked or finished, once per request and turn", async (t) => {
+    const { stream } = await setup(t);
+    const times = async () => {
+      const [session] = (await snapshot()).sessions;
+      return [session.asked, session.finished];
+    };
+    const ask = (id) => event("permission.asked", { id, sessionID: "s", action: "edit", resources: [] });
+    await send(t, stream, created("s"), event("session.execution.started", { sessionID: "s" }));
+    assert.deepEqual(await times(), [undefined, undefined]);
+    await send(t, stream, ask("p1"));
+    const first = (await times())[0];
+    assert.equal(typeof first, "number");
+    await advance(t, 4_000);
+    // The same request again isn't a new one.
+    await send(t, stream, ask("p1"));
+    assert.deepEqual(await times(), [first, undefined]);
+    await advance(t, 4_000);
+    await send(t, stream, ask("p2"));
+    assert.ok((await times())[0] > first);
+
+    await send(t, stream, event("session.execution.succeeded", { sessionID: "s" }));
+    const [asked, finished] = await times();
+    assert.equal(asked, undefined);
+    assert.equal(typeof finished, "number");
+    await advance(t, 4_000);
+    // OpenCode also says that it's idle.
+    await send(t, stream, event("session.idle", { sessionID: "s" }));
+    assert.deepEqual(await times(), [undefined, finished]);
+    await send(t, stream, event("session.execution.started", { sessionID: "s" }));
+    assert.deepEqual(await times(), [undefined, undefined]);
   });
 
   test("retains finished sessions for 60 seconds and looks them up again when they return", async (t) => {

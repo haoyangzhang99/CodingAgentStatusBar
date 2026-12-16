@@ -62,7 +62,9 @@ function statusBarBridge(ctx) {
   const filename = join(parent, `${process.pid}-${hash}.json`);
   const controller = new AbortController();
   const signal = controller.signal;
-  // id -> { title, parentID?, status, questions, permissions, lastActive }
+  // id -> { title, parentID?, status, questions, permissions, lastActive, asked?, finished? }
+  // asked and finished are when it last asked for something and last finished working, so the app
+  // can tell a new request or turn from one it already knows.
   // A session starts as "ready", which the snapshot leaves out, until it works, asks for
   // something or finishes. Other events, such as a rename, don't make it "Done".
   const sessions = new Map();
@@ -132,7 +134,15 @@ function statusBarBridge(ctx) {
 
   // Idle only means finished for a session that was seen working.
   function settle(session) {
+    if (["busy", "retry"].includes(session.status)) session.finished = Date.now();
     if (session.status !== "ready") session.status = "idle";
+  }
+
+  // OpenCode can report the same request more than once.
+  function ask(session, pending, id) {
+    if (typeof id !== "string" || pending.has(id)) return;
+    pending.add(id);
+    session.asked = Date.now();
   }
 
   async function handle(event) {
@@ -176,13 +186,13 @@ function statusBarBridge(ctx) {
         settle(session);
         break;
       case "permission.asked":
-        if (typeof data.id === "string") session.permissions.add(data.id);
+        ask(session, session.permissions, data.id);
         break;
       case "permission.replied":
         session.permissions.delete(data.requestID);
         break;
       case "form.created":
-        if (typeof data.form.id === "string") session.questions.add(data.form.id);
+        ask(session, session.questions, data.form.id);
         break;
       case "form.replied":
       case "form.cancelled":
@@ -191,6 +201,7 @@ function statusBarBridge(ctx) {
     }
     // A finished run can't still be waiting for an answer.
     if (ENDED.has(event.type)) {
+      settle(session);
       session.status = "idle";
       session.questions.clear();
       session.permissions.clear();
@@ -238,6 +249,8 @@ function statusBarBridge(ctx) {
         ...(session.parentID === undefined ? {} : { parentID: session.parentID }),
         status: session.status, tools: [],
         question: session.questions.size > 0, permission: session.permissions.size > 0,
+        ...(pending && session.asked ? { asked: session.asked } : {}),
+        ...(session.status === "idle" && session.finished ? { finished: session.finished } : {}),
       });
     }
     return { version: 1, pid: process.pid, updated: now, directory, sessions: list };

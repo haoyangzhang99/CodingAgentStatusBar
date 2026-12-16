@@ -5,7 +5,7 @@ Claude Code runs this script on its lifecycle events, with the event's JSON on s
     python coding-agent-status-bar-claude.py <start|prompt|pre|permission|post|notify|stop|end>
 
 Each Claude Code session gets one status file in ~/.config/coding-agent-status-bar/claude/ holding
-only its status, project folder, Claude Code's process ID and a timestamp: never prompts,
+only its status, project folder, Claude Code's process ID and timestamps: never prompts,
 messages, tool names, tool arguments or output. Hooks never print or block, so Claude Code
 behaves as before. Cursor runs these hooks for its own chats too; those are ignored here and
 reported by the Cursor hooks instead.
@@ -108,19 +108,27 @@ def read_status(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def write_status(
-    path: Path, payload: dict, pid: int, status: str, permission: bool, question: bool
+    path: Path, payload: dict, pid: int, status: str, permission: bool, question: bool,
+    asked: int | None,
 ) -> None:
     cwd = payload.get("cwd")
-    write_json(path, {
+    data = {
         "version": 1,
         "pid": pid,
-        "updated": int(time.time() * 1000),
+        "updated": now_ms(),
         "directory": cwd if isinstance(cwd, str) else "",
         "status": status,
         "permission": permission,
         "question": question,
-    })
+    }
+    if asked is not None:
+        data["asked"] = asked
+    write_json(path, data)
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -180,9 +188,20 @@ def handle(event: str, payload: dict) -> None:
     permission = previous.get("permission") is True
     question = previous.get("question") is True
     asks = payload.get("tool_name") == QUESTION_TOOL
+    # When Claude last asked you for something in this turn. It stays after you answer, because
+    # Claude Code can report the same request again: a question first as a tool and then as a
+    # permission request, and an approval once more as a notification a few seconds later. By then
+    # a parallel tool may have cleared the flags, so this is what tells it from a new request.
+    asked = previous.get("asked")
+    if type(asked) is not int:
+        asked = None
 
-    def write(status: str, permission: bool = False, question: bool = False) -> None:
-        write_status(path, payload, pid, status, permission, question)
+    def write(
+        status: str, permission: bool = False, question: bool = False, asked: int | None = None
+    ) -> None:
+        if asked is None and (permission or question):
+            asked = now_ms()
+        write_status(path, payload, pid, status, permission, question, asked)
 
     if event == "start":
         # Compaction restarts a session in the middle of a turn; nothing changes for the user.
@@ -193,13 +212,15 @@ def handle(event: str, payload: dict) -> None:
         # Keep a status this process already wrote; replace one left by an earlier process.
         if previous.get("pid") != pid:
             write("ready")
-    elif event in ("prompt", "post"):
+    elif event == "prompt":
         write("busy")
+    elif event == "post":
+        write("busy", asked=asked)
     elif event == "pre":
         # Other tools, such as a sub-agent's, may run while a request waits for you.
-        write("busy", permission, question or asks)
+        write("busy", permission, question or asks, None if asks else asked)
     elif event == "permission":
-        write("busy", permission or not asks, question or asks)
+        write("busy", permission or not asks, question or asks, asked if asks else None)
     elif event == "notify":
         kind = payload.get("notification_type")
         if kind == "idle_prompt":
@@ -207,7 +228,9 @@ def handle(event: str, payload: dict) -> None:
             if previous.get("status") != "idle":
                 write("ready")
         elif kind == "permission_prompt":
-            write("busy", True, question)
+            # Sent a few seconds after the request, so it can arrive once the turn is already over.
+            if previous.get("status") != "idle":
+                write("busy", True, question, asked)
         elif kind in ("elicitation_dialog", "elicitation_url_dialog"):
             write("busy", permission, True)
     elif event == "stop":

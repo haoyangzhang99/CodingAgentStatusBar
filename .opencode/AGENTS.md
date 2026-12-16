@@ -12,7 +12,7 @@ working, done, or waiting for the user. Read `DEVELOPMENT.md` for the layout.
 - Keep runtime dependencies to `rumps` and `loguru`; the app should stay small (about 36 MB).
 - The app makes no network requests and never reads the apps' own session files.
   The plugin and the hooks must not write prompts, messages, tool arguments, tool output, or
-  credentials.
+  credentials. Notifications name only the app and the project folder.
 - Menu bar and dropdown icons are monochrome SF Symbol templates, except yellow for attention states.
   List apps in the order of `APPS` in `core/apps.py`.
   Don't add emoji to menu text.

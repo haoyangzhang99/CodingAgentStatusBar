@@ -12,6 +12,7 @@ import sys
 import os
 import subprocess
 import threading
+import time
 import pytest
 from typing import cast
 from unittest.mock import MagicMock, patch
@@ -562,6 +563,23 @@ class TestClickToFocus:
 
     def test_idle_row_shows_the_desktop_app(self, app):
         assert self._click(app, None, None) == [["-b", "com.openai.codex"]]
+
+    def test_notification_click_does_the_same(self, app):
+        from coding_agent_status_bar.core.models import HookState
+
+        app._show_session = MagicMock()
+        session, gone = self._session(), self._session()
+        app._codex = HookState(running=True, sessions=[session])
+        app._notified = {"codex:gone": gone}
+        for event_id, expected in (
+            ("codex:ses", session), ("codex:gone", gone), ("codex:unknown", None),
+        ):
+            app._on_notification_click(event_id)
+            app_clicked, clicked = app._show_session.call_args.args
+            assert app_clicked.key == "codex" and clicked is expected
+        app._show_session.reset_mock()
+        app._on_notification_click("other:ses")
+        app._show_session.assert_not_called()
 
 
 # =============================================================================
@@ -1153,6 +1171,45 @@ class TestSettings:
         app._ui_refresh(None)
         app._settings_window.update.assert_called_once()
 
+    @pytest.mark.parametrize("key,enabled,permission,asks", [
+        ("notify_done", True, "not asked", True),
+        ("notify_attention", True, "denied", True),  # macOS answers without showing anything
+        ("notify_done", True, "allowed", False),
+        ("notify_done", False, "not asked", False),
+        ("refresh", True, "not asked", False),
+    ])
+    def test_permission_is_asked_when_a_notification_is_turned_on(
+        self, mock_dependencies, saved, key, enabled, permission, asks,
+    ):
+        app = create_app_with_mocks(mock_dependencies)
+        app._notifier = MagicMock(permission=permission)
+        app._on_setting_changed(key, enabled)
+        assert app._notifier.ask.called is asks
+
+    def test_starting_never_asks_for_permission(self, mock_dependencies, saved):
+        """Even with a switch on, such as after macOS forgot your answer."""
+        saved.write_text(json.dumps({"version": 2, "notify_attention": True}))
+        with patch("coding_agent_status_bar.app.core.Notifier") as notifier:
+            app = create_app_with_mocks(mock_dependencies)
+        assert app._settings["notify_attention"] is True
+        notifier.return_value.ask.assert_not_called()
+
+    @pytest.mark.parametrize("on,permission,denied,unanswered", [
+        (True, "not asked", False, True), (False, "not asked", False, False),
+        (True, "denied", True, False), (True, "allowed", False, False),
+    ])
+    def test_window_says_what_macos_allows(
+        self, mock_dependencies, on, permission, denied, unanswered,
+    ):
+        app = create_app_with_mocks(mock_dependencies)
+        app._notifier = MagicMock(permission=permission)
+        app._settings = {**app._settings, "notify_done": on}
+        app._settings_window = MagicMock()
+        app._update_settings_window()
+        shown = app._settings_window.update.call_args.kwargs
+        assert shown["notifications_denied"] is denied
+        assert shown["notifications_unanswered"] is unanswered
+
     def test_window_failure_is_logged(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
         with patch("coding_agent_status_bar.app.handlers.SettingsWindow",
@@ -1357,6 +1414,82 @@ class TestMonitorLoop:
             "Monitor error: Unreadable",
             "Monitor error: Other",
         ]
+
+
+class TestNotifications:
+    """What the monitor loop sends."""
+
+    def _run(self, app, *readings):
+        from coding_agent_status_bar.core.models import HookState, State
+
+        app._notifier = MagicMock()
+        TestMonitorLoop._run(
+            app, [State() for _ in readings],
+            claude=[HookState(running=True, sessions=sessions) for sessions in readings],
+        )
+        return [(c.args[0].id, c.args[0].text) for c in app._notifier.send.call_args_list]
+
+    @staticmethod
+    def _waiting(asked=1):
+        session = hook_session(permission=True)
+        session.asked = asked
+        return session
+
+    @staticmethod
+    def _done(finished=1):
+        session = hook_session(status="IDLE")
+        session.finished = finished
+        return session
+
+    @pytest.mark.parametrize("settings,expected", [
+        ({}, []),
+        ({"notify_attention": True}, [("claude:ses", "Waiting for your approval in project")]),
+        ({"notify_done": True}, [("claude:ses", "Done in project")]),
+        ({"notify_attention": True, "notify_done": True},
+         [("claude:ses", "Waiting for your approval in project"), ("claude:ses", "Done in project")]),
+        ({"notify_attention": True, "notify_done": True, "claude": False}, []),
+    ])
+    def test_sends_only_what_is_turned_on(self, mock_dependencies, settings, expected):
+        app = create_app_with_mocks(mock_dependencies)
+        app._settings = {**app._settings, **settings}
+        sent = self._run(app, [], [self._waiting()], [self._waiting()], [self._done()])
+        assert sent == expected
+
+    def test_turning_it_on_later_does_not_report_an_old_wait(self, mock_dependencies):
+        app = create_app_with_mocks(mock_dependencies)
+        assert self._run(app, [], [self._waiting()]) == []
+        app._settings = {**app._settings, "notify_attention": True}
+        assert self._run(app, [self._waiting()], [self._waiting(asked=2)]) == [
+            ("claude:ses", "Waiting for your approval in project"),
+        ]
+
+    @pytest.mark.parametrize("key", ["notify_attention", "claude"])
+    def test_a_wait_from_just_before_turning_it_on_is_not_reported(
+        self, mock_dependencies, tmp_path, monkeypatch, key,
+    ):
+        from coding_agent_status_bar.core import settings
+
+        monkeypatch.setattr(settings, "settings_file", lambda: tmp_path / "settings.json")
+        app = create_app_with_mocks(mock_dependencies)
+        app._settings = {**app._settings, "notify_attention": True}
+        app._choices = {"notify_attention": True}
+        assert self._run(app, []) == []
+        now = time.time() * 1000
+        app._on_setting_changed(key, True)
+        assert self._run(app, [self._waiting(now - 500)], [self._waiting(now + 500)]) == [
+            ("claude:ses", "Waiting for your approval in project"),
+        ]
+        assert app._notifier.send.call_args.args[0].time == now + 500
+
+    def test_clicked_sessions_are_remembered_up_to_a_limit(self, mock_dependencies):
+        app = create_app_with_mocks(mock_dependencies)
+        app.NOTIFIED_LIMIT = 2
+        app._settings = {**app._settings, "notify_done": True}
+        sessions = [self._done() for _ in range(3)]
+        for index, session in enumerate(sessions):
+            session.id = str(index)
+        self._run(app, [], sessions)
+        assert list(app._notified) == ["claude:1", "claude:2"]
 
 
 # =============================================================================
