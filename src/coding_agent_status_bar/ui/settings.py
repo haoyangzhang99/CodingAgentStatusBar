@@ -47,6 +47,9 @@ NOTIFICATION_NOTE = "Notifications name the app and the project folder, nothing 
 NOTIFICATIONS_DENIED = (
     "macOS is blocking these. Allow Coding Agent Status Bar in System Settings > Notifications."
 )
+NOTIFICATIONS_UNANSWERED = (
+    "macOS hasn’t allowed these yet. Answer its question, or turn a switch off and on to see it again."
+)
 
 
 def target_class() -> Any:
@@ -241,6 +244,7 @@ class SettingsWindow:
         login_blocked: bool = False,
         notifications_available: bool = True,
         notifications_denied: bool = False,
+        notifications_unanswered: bool = False,
     ) -> None:
         """Show the current settings, and why one can't work if that's so."""
         import AppKit
@@ -266,6 +270,7 @@ class SettingsWindow:
         self._note.setStringValue_(
             INSTALLED_APP_ONLY if not notifications_available
             else NOTIFICATIONS_DENIED if notifications_denied
+            else NOTIFICATIONS_UNANSWERED if notifications_unanswered
             else NOTIFICATION_NOTE
         )
 

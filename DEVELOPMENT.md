@@ -63,7 +63,7 @@ original repository and in this repository's Git history.
 ## Tests
 
 ```sh
-make test                   # Python tests (about 730) and plugin tests
+make test                   # Python tests (about 740) and plugin tests
 make lint                   # ruff (including integrations/) and shellcheck
 ```
 

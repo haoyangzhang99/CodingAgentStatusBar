@@ -71,8 +71,8 @@ agent's own desktop app instead. Without that either, the session is gray and ca
 - **Notifications**, off by default: one switch for approvals and questions, one for finished
   sessions. Each request or finished turn is announced once, with the app's name and the project
   folder, never your prompts or any message. Clicking one does the same as clicking the session.
-  macOS asks for your permission the first time; if you say no, Settings tells you where to change
-  that.
+  macOS asks for your permission when you turn one on; if you say no, Settings tells you where to
+  change that.
 
 ## Requirements
 

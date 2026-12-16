@@ -265,8 +265,8 @@ fails too, an alert says so.
 `src/coding_agent_status_bar/core/events.py` compares each reading with the one before to find new
 requests and finished turns. It tells them apart by time: `asked` (for Codex, `updated`) and, for a
 finished turn, `updated` of an `idle` file. So a wait that's missing from a reading and comes back
-isn't new, while an approval right after another one is. What's there when the app starts isn't
-announced.
+isn't new, while an approval right after another one is. What's there when the app starts, or from
+before you turned a switch on, isn't announced.
 
 `src/coding_agent_status_bar/core/monitor/bridge.py` reads the OpenCode snapshots. It skips files that are
 malformed, older than 15 seconds (or more than 5 seconds in the future, which allows for small clock

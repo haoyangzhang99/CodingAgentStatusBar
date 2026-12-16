@@ -2,6 +2,7 @@
 
 import subprocess
 import threading
+import time
 from typing import Any, Callable, Optional, Union
 
 import rumps
@@ -13,7 +14,7 @@ from ..core.processes import host_app
 from ..core.settings import (
     auto_launches, choose, current_settings, save_choices, set_auto_launch,
 )
-from ..ui.notifications import ALLOWED, DENIED, UNAVAILABLE, Notifier
+from ..ui.notifications import ALLOWED, DENIED, NOT_ASKED, UNAVAILABLE, Notifier
 from ..ui.settings import SettingsWindow
 from ..utils.logger import info, error
 
@@ -30,6 +31,7 @@ class HandlersMixin:
     _settings_window: Optional[Any]
     _state_lock: threading.Lock
     _notifier: Notifier
+    _turned_on: dict[str, float]
     # Provided by MenuMixin and StatusBarApp; stubs here would override them.
     _build_menu: Callable[[], None]
     _update_title: Callable[[], None]
@@ -114,6 +116,9 @@ class HandlersMixin:
             login_blocked=login == login_item.BLOCKED,
             notifications_available=permission != UNAVAILABLE,
             notifications_denied=permission == DENIED,
+            notifications_unanswered=(
+                permission == NOT_ASKED and any(self._settings[key] for key in NOTIFICATIONS)
+            ),
         )
 
     def _on_setting_changed(self, key: str, enabled: bool):
@@ -127,6 +132,8 @@ class HandlersMixin:
             elif key == "auto_launch":
                 set_auto_launch(enabled)
             else:
+                if enabled:
+                    self._turned_on[key] = time.time() * 1000
                 with self._state_lock:
                     self._choices = choose(self._choices, key, enabled, self._installed)
                     self._settings = current_settings(self._choices, self._installed)

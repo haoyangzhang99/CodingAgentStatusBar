@@ -23,6 +23,11 @@ class Event:
         return f"{self.app.key}:{self.agent.id}"
 
     @property
+    def time(self) -> float:
+        """When it happened; 0 if unknown."""
+        return self.agent.finished if self.kind == DONE else self.agent.asked
+
+    @property
     def text(self) -> str:
         """Says only what happened and in which project folder."""
         if self.kind == DONE:

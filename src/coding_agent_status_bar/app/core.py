@@ -198,8 +198,8 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         self._notifier = Notifier(self._on_notification_click)
         # Event ID -> its session, for a notification clicked after the session is gone.
         self._notified: dict[str, Agent] = {}
-        if self._settings["notify_attention"] or self._settings["notify_done"]:
-            self._notifier.ask()
+        # Setting -> when you last turned it on, in milliseconds since 1970.
+        self._turned_on: dict[str, float] = {}
 
         # Menu builder
         self._menu_builder = MenuBuilder(self._port_names, self._PORT_NAMES_LIMIT)
@@ -271,7 +271,11 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
     def _wants(self, event: Event) -> bool:
         settings = self._settings
         kind = "notify_attention" if event.kind == ATTENTION else "notify_done"
-        return settings[event.app.key] and settings[kind]
+        return all(
+            # It may have happened just before you turned the switch on, since the last reading.
+            settings[key] and not 0 < event.time < self._turned_on.get(key, 0)
+            for key in (event.app.key, kind)
+        )
 
     def _update_title(self):
         """Update the compact status label and native menu bar presentation."""

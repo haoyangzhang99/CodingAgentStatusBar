@@ -200,6 +200,9 @@ window.update(values, installed, login_blocked=True, notifications_denied=True)
 assert window._helps["login_item"].stringValue() == ui.LOGIN_BLOCKED
 assert window._note.stringValue() == ui.NOTIFICATIONS_DENIED
 
+window.update(values, installed, notifications_unanswered=True)
+assert window._note.stringValue() == ui.NOTIFICATIONS_UNANSWERED
+
 window.update(values, installed, login_available=False, notifications_available=False)
 assert {key for key, switch in switches.items() if not switch.isEnabled()} == {
     "login_item", "notify_attention", "notify_done",
