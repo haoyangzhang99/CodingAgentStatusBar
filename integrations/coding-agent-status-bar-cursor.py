@@ -22,12 +22,20 @@ import sys
 import time
 from pathlib import Path
 
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, or ~/.config if that's unset or not an absolute path."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / ".config"
+
+
 BUNDLE_ID = "io.github.haoyangzhang99.CodingAgentStatusBar"
-CONFIG_DIR = Path.home() / ".config" / "coding-agent-status-bar"
+CONFIG_DIR = config_home() / "coding-agent-status-bar"
 STATUS_DIR = CONFIG_DIR / "cursor"
 HOOKS_FILE = Path.home() / ".cursor" / "hooks.json"
 SCRIPT = Path(__file__).resolve()
 MARKER = "coding-agent-status-bar-cursor.py"
+BACKUPS = (".bak-coding-agent-status-bar",)
 TIMEOUT = 3
 PRUNE_AFTER = 24 * 60 * 60
 SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh"}
@@ -170,13 +178,20 @@ def answer(argument: str) -> str:
     return json.dumps({"continue": True} if argument == "prompt" else {})
 
 
+def our_environment() -> str:
+    """Sets XDG_CONFIG_HOME for our commands if you use it: desktop apps don't get your shell's
+    variables, and every part of the status bar must use the same folder."""
+    home = config_home()
+    return "" if home == Path.home() / ".config" else f"XDG_CONFIG_HOME={shlex.quote(str(home))} "
+
+
 def our_hook(event: str) -> dict:
     # If Python can't even start the script (moved, deleted, or denied by macOS privacy
     # protection), it exits with 2, which Cursor reads as "block". The printf still gives the
     # usual answer and exits 0, so a prompt is never held back.
     argument = EVENTS[event]
     script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
-    command = f"{script} || printf '%s' {shlex.quote(answer(argument))}"
+    command = f"{our_environment()}{script} || printf '%s' {shlex.quote(answer(argument))}"
     return {"command": command, "timeout": TIMEOUT}
 
 
@@ -191,18 +206,42 @@ def load_hooks() -> dict:
     return config
 
 
+def write_private(path: Path, content: bytes, like: Path) -> None:
+    """Write a new file with the mode of `like`, or readable only by you if that doesn't exist.
+    It's private from the start, since these files can hold secrets."""
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(content)
+        if like.exists():
+            os.fchmod(file.fileno(), stat.S_IMODE(like.stat().st_mode))
+
+
+def tighten_backups(path: Path) -> None:
+    """Earlier versions could leave a backup that more people can read than the file itself."""
+    for name in BACKUPS:
+        backup = path.with_name(path.name + name)
+        try:
+            allowed, current = (stat.S_IMODE(p.stat().st_mode) for p in (path, backup))
+            if current & ~allowed:
+                os.chmod(backup, current & allowed)
+        except OSError:
+            pass
+
+
 def save_hooks(config: dict) -> None:
-    backup = HOOKS_FILE.with_name(HOOKS_FILE.name + ".bak-coding-agent-status-bar")
+    backup = HOOKS_FILE.with_name(HOOKS_FILE.name + BACKUPS[0])
     if HOOKS_FILE.exists() and not backup.exists():
-        backup.write_bytes(HOOKS_FILE.read_bytes())
+        write_private(backup, HOOKS_FILE.read_bytes(), like=HOOKS_FILE)
     temporary = HOOKS_FILE.with_name(f"{HOOKS_FILE.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(config, indent=2) + "\n")
-    if HOOKS_FILE.exists():
-        os.chmod(temporary, stat.S_IMODE(HOOKS_FILE.stat().st_mode))
-    os.replace(temporary, HOOKS_FILE)
+    try:
+        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=HOOKS_FILE)
+        os.replace(temporary, HOOKS_FILE)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def install() -> int:
+    tighten_backups(HOOKS_FILE)
     if not HOOKS_FILE.parent.is_dir():
         print("Cursor not found (no ~/.cursor folder); skipped the Cursor hooks.")
         return 0
@@ -229,6 +268,7 @@ def install() -> int:
 
 
 def uninstall() -> int:
+    tighten_backups(HOOKS_FILE)
     if not HOOKS_FILE.exists():
         return 0
     try:

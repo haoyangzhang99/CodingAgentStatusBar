@@ -39,7 +39,7 @@ coverage-html:
 	@open htmlcov/index.html
 
 lint:
-	@uv run ruff check src tests tools
+	@uv run ruff check src tests tools integrations
 	@uvx --from shellcheck-py shellcheck install.sh uninstall.sh
 
 clean:

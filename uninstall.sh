@@ -7,9 +7,17 @@ APP_NAME="Coding Agent Status Bar"
 EXEC_NAME="CodingAgentStatusBar"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 APP="$HOME/Applications/$APP_NAME.app"
-PLUGIN="$HOME/.config/opencode/plugins/coding-agent-status-bar.js"
+# The same rule as the app, plugin and hook scripts: $XDG_CONFIG_HOME if it's an absolute path.
+DEFAULT_CONFIG_HOME="$HOME/.config"
+case "${XDG_CONFIG_HOME:-}" in
+    /*) CONFIG_HOME="${XDG_CONFIG_HOME%/}" ;;
+    *) CONFIG_HOME="$DEFAULT_CONFIG_HOME" ;;
+esac
 MARKER="Installed by Coding Agent Status Bar"
-CONFIG_DIR="$HOME/.config/coding-agent-status-bar"
+CONFIG_DIR="$CONFIG_HOME/coding-agent-status-bar"
+# Before XDG_CONFIG_HOME was read, everything went to ~/.config, so clean up both.
+CONFIG_HOMES=("$CONFIG_HOME")
+[ "$CONFIG_HOME" = "$DEFAULT_CONFIG_HOME" ] || CONFIG_HOMES+=("$DEFAULT_CONFIG_HOME")
 LOG_DIR="$HOME/Library/Logs/CodingAgentStatusBar"
 PURGE=0
 
@@ -43,33 +51,42 @@ if [ -d "$APP" ]; then
     echo "Removed $APP"
 fi
 
-if [ -e "$PLUGIN" ]; then
-    if grep -q "$MARKER" "$PLUGIN"; then
-        rm -f "$PLUGIN"
-        echo "Removed $PLUGIN"
-    else
-        echo "Left $PLUGIN in place: it was not created by install.sh." >&2
+for config_home in "${CONFIG_HOMES[@]}"; do
+    PLUGIN="$config_home/opencode/plugins/coding-agent-status-bar.js"
+    if [ -e "$PLUGIN" ]; then
+        if grep -q "$MARKER" "$PLUGIN"; then
+            rm -f "$PLUGIN"
+            echo "Removed $PLUGIN"
+        else
+            echo "Left $PLUGIN in place: it was not created by install.sh." >&2
+        fi
     fi
-fi
+done
 
 PY="$REPO/.venv/bin/python"
 [ -x "$PY" ] || PY=python3
 "$PY" "$REPO/integrations/coding-agent-status-bar-codex.py" uninstall ||
-    echo "Could not remove the Codex hooks from ~/.codex/hooks.json; remove them yourself." >&2
+    echo "Could not remove the Codex hooks from ${CODEX_HOME:-~/.codex}/hooks.json; remove them yourself." >&2
 "$PY" "$REPO/integrations/coding-agent-status-bar-claude.py" uninstall ||
-    echo "Could not remove the Claude Code hooks from ~/.claude/settings.json; remove them yourself." >&2
+    echo "Could not remove the Claude Code hooks from ${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json; remove them yourself." >&2
 "$PY" "$REPO/integrations/coding-agent-status-bar-cursor.py" uninstall ||
     echo "Could not remove the Cursor hooks from ~/.cursor/hooks.json; remove them yourself." >&2
 "$PY" "$REPO/integrations/coding-agent-status-bar-antigravity.py" uninstall ||
     echo "Could not remove the Antigravity hooks from ~/.gemini/config/hooks.json; remove them yourself." >&2
 
-rm -rf "$CONFIG_DIR/bridge" "$CONFIG_DIR/codex" "$CONFIG_DIR/claude" "$CONFIG_DIR/cursor" \
-    "$CONFIG_DIR/antigravity" \
-    "$CONFIG_DIR/claude-usage.json" "$CONFIG_DIR/dismissed-reminders.json"
+# The last two are from versions that showed subscription usage.
+for config_home in "${CONFIG_HOMES[@]}"; do
+    for name in bridge codex claude cursor antigravity claude-usage.json dismissed-reminders.json; do
+        rm -rf "$config_home/coding-agent-status-bar/$name"
+    done
+done
 
 if [ "$PURGE" = 1 ]; then
     # Logs from before the app was renamed from OpenCode Status Bar.
-    rm -rf "$CONFIG_DIR" "$LOG_DIR" "$HOME/Library/Logs/OpenCodeStatusBar" "$REPO/.venv"
+    for config_home in "${CONFIG_HOMES[@]}"; do
+        rm -rf "$config_home/coding-agent-status-bar"
+    done
+    rm -rf "$LOG_DIR" "$HOME/Library/Logs/OpenCodeStatusBar" "$REPO/.venv"
     echo "Removed logs and $REPO/.venv"
 fi
 

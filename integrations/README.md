@@ -3,6 +3,21 @@
 Two pieces connect the OpenCode desktop app to the menu bar, and Codex, Claude Code, Cursor and
 Antigravity hooks add those apps' status. `install.sh` builds and installs all six.
 
+## Folders
+
+Every part finds its files the same way, so they always agree:
+
+- `$XDG_CONFIG_HOME` replaces `~/.config` (for status files, settings, `no-autolaunch` and the
+  OpenCode plugin) if it's an absolute path.
+- `$CODEX_HOME` replaces `~/.codex`, and `$CLAUDE_CONFIG_DIR` replaces `~/.claude`, when adding and
+  removing hooks.
+
+Apps opened from the Dock or Finder don't get your shell's variables. So if `XDG_CONFIG_HOME` is set
+when `install.sh` runs, it's compiled into the launcher, and each hook command starts with
+`XDG_CONFIG_HOME=<folder>`. OpenCode itself finds its plugins through the variable, so the plugin
+just reads it. Earlier versions always used the default folders: `install.sh` moves your settings
+from there, and uninstalling cleans up both places. The paths below are the defaults.
+
 ## Status Plugin (`coding-agent-status-bar.js`)
 
 OpenCode Desktop's local server requires a password generated at each launch, so outside
@@ -23,7 +38,8 @@ project directory the plugin follows OpenCode's event stream (`ctx.event.subscri
 
 Every 2 seconds it writes `~/.config/coding-agent-status-bar/bridge/<pid>-<sha256(directory)>.json`
 atomically, with file mode `0600` in a `0700` directory. Idle sessions stay listed for 60 seconds
-after their last event.
+after their last event. A session isn't listed until it runs, asks for something or finishes
+a run, so a new empty chat, or an old one you rename, doesn't show as `Done`.
 
 Snapshot format:
 
@@ -46,6 +62,8 @@ Behavior details:
   the stream and deletes its snapshot.
 - Plugin startup never fails because the snapshot folder is unavailable.
 - A session that was already running when the plugin loaded appears at its next step.
+- The plugin remembers up to 500 sessions that were deleted or belong to other directories, so it
+  doesn't look them up on every event.
 
 ### Opening the App
 
@@ -130,35 +148,23 @@ showing.
 
 `install` adds one hook group per event to the end of the `hooks` object in
 `~/.claude/settings.json`, keeping every other setting and the file's permissions, and backs the
-file up once to `settings.json.bak-coding-agent-status-bar`. Claude Code needs no trust step and picks
+file up once to `settings.json.bak-coding-agent-status-bar`. As with the other apps' hook files, the
+backup gets the same permissions, and one from an earlier version that more people can read is
+tightened. Claude Code needs no trust step and picks
 up changes on its own. `uninstall` removes only hooks whose command contains
 `coding-agent-status-bar-claude.py`, and the `hooks` object too if nothing else is left in it.
 Hooks and backups from the app's previous name are handled as for Codex.
 
-### Status Line (`statusline`)
+### The Old Status Line
 
-Claude Code gives subscription usage only to its status line command, so `install` also sets
-`"statusLine": {"type": "command", "command": "<python> -I -S <script> statusline || true"}`, unless the
-settings already have a status line that isn't ours; `uninstall` removes only ours. Claude Code
-runs it after each reply (in a terminal only; the desktop app's Code tab never runs status
-lines), passing `rate_limits.five_hour` and `rate_limits.seven_day`, each with
-`used_percentage` and `resets_at`, for Pro and Max plans after a session's first reply.
-
-The command saves only those numbers, atomically with mode `0600`, to
-`~/.config/coding-agent-status-bar/claude-usage.json`:
-
-```json
-{"version": 1, "updated": 1790000000000,
- "limits": {"five_hour": {"used_percentage": 23.5, "resets_at": 1790010000},
-            "seven_day": {"used_percentage": 41.2, "resets_at": 1790400000}}}
-```
-
-Each terminal session runs its own status line, and an idle session can pass numbers older than
-another session's. Usage only grows within a window, so for a window with the same reset time
-(within 10 minutes) the larger percentage wins, a window that has already been replaced by a later
-one is ignored, and the file is rewritten only with numbers at least as new as the saved ones.
-Ended windows are dropped. It prints `5h 77% left · week 59% left`, from the saved numbers when
-the session has none yet.
+Earlier versions also set this script as Claude Code's status line
+(`"statusLine": {"type": "command", "command": "<python> -I -S <script> statusline || true"}`) to learn
+subscription usage, which the app no longer shows. Until you run `install.sh` again, Claude Code
+keeps running that command, so `statusline` still exists: it prints nothing and writes nothing.
+`install` and `uninstall` remove the entry if it's exactly the command above (also without
+`|| true`, or with the script's previous name). Any other status line stays, even one that runs this
+script as a part of it. Both also delete `claude-usage.json` and `dismissed-reminders.json`, which
+earlier versions saved.
 
 ## Cursor Hooks (`coding-agent-status-bar-cursor.py`)
 
@@ -239,31 +245,14 @@ counts as running while its desktop app (`com.openai.codex`, `com.anthropic.clau
 and a `busy` session without an event for 15 minutes counts as idle unless it's waiting for an
 approval or an answer.
 
-`src/coding_agent_status_bar/core/monitor/usage.py` reads usage while each app runs:
-
-- **Codex** writes a `token_count` event with `rate_limits` (`primary` and `secondary` windows
-  with `used_percent`, `window_minutes` and `resets_at`) after each reply, to its session files
-  `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Codex also rewrites older sessions without
-  adding records, so the latest file changed may not hold the newest record. The reader goes
-  through the files in the newest 30 day folders from the most recently changed, reads the last
-  256 KB of each (4 MB if that has no record), and keeps the newest record by its timestamp. It
-  stops at the first file changed before that record, since no older file can hold a newer one,
-  and after 20 files at most. Only lines containing `token_count` and `rate_limits` are parsed,
-  and records for other limit IDs (single models) are skipped. Unchanged files aren't read again.
-- **Claude** usage comes from `claude-usage.json` above.
-
-Percent left is rounded down. A window whose reset time has passed shows 100% left.
-`core/reminders.py` decides the low-usage reminder (under 10% left): the menu bar shows the
-lowest limit not yet dismissed. Opening the menu (`NSMenuDidBeginTrackingNotification`, since
-rumps has no callback for it) dismisses every reminder showing, by app, limit and reset time, and
-saves them to `~/.config/coding-agent-status-bar/dismissed-reminders.json`. A limit without a reset time stays dismissed until
-it's no longer low.
-
 `src/coding_agent_status_bar/core/monitor/bridge.py` reads the OpenCode snapshots. It skips files that are
-malformed, older than 15 seconds, or written by a process that is no longer running, and it
-merges duplicate sessions. Busy and retry sessions count as working.
+malformed, older than 15 seconds (or more than 5 seconds in the future, which allows for small clock
+corrections), or written by a process that is no longer running, and it
+merges duplicate sessions. Busy and retry sessions count as working. The dropdown lists sub-agents
+under their session, or as their own rows if that session is no longer listed.
 
-The app redraws and logs only when the status changes. Its footprint is about 36 MB with 5
+The app checks these files every 2 seconds, or at once when you click **Refresh**, and redraws and
+logs only when the status changes. Its footprint is about 36 MB with 5
 threads (measured on macOS 26). Its only dependencies are rumps and loguru.
 
 ## Native Launcher (`launcher.m`)
@@ -275,4 +264,5 @@ menu bar item then fails to appear.
 `install.sh` compiles `launcher.m` against the uv-managed Python in `.venv`, which provides the
 required shared `libpython`. Running the executable with `--check` prints the bundle identifier
 and verifies the Python imports without starting the app. Launcher output goes to
-`~/Library/Logs/CodingAgentStatusBar/launcher.log`.
+`~/Library/Logs/CodingAgentStatusBar/launcher.log`; when that's over 1 MB at startup, it's renamed to
+`launcher.log.1`, replacing the previous one.

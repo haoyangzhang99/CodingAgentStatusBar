@@ -1,11 +1,17 @@
 """Read status-only snapshots from the local OpenCode plugin, without API secrets."""
 
 import json
+import math
 import os
 import time
-from pathlib import Path
 
 from ..models import Agent, Instance, SessionStatus, State, Tool
+from ..paths import config_dir, folder_name
+
+# Snapshot ages to accept, in milliseconds. OpenCode writes one every 2 seconds. One can seem to
+# come from the future when the Mac corrects its clock.
+MIN_AGE = -5_000
+MAX_AGE = 15_000
 
 
 def read_bridge_state() -> State:
@@ -18,15 +24,17 @@ def read_bridge_instances() -> list[Instance]:
     instances: dict[int, Instance] = {}
     seen: set[str] = set()
     now = time.time() * 1000
-    for path in sorted((Path.home() / ".config/coding-agent-status-bar/bridge").glob("*.json")):
+    for path in sorted((config_dir() / "bridge").glob("*.json")):
         try:
             snapshot = json.loads(path.read_text())
-            pid = snapshot["pid"]
+            pid, updated = snapshot["pid"], snapshot["updated"]
             if (
                 snapshot["version"] != 1
                 or type(pid) is not int
                 or pid <= 0
-                or not 0 <= now - snapshot["updated"] <= 15_000
+                or type(updated) not in (int, float)
+                or not math.isfinite(updated)
+                or not MIN_AGE <= now - updated <= MAX_AGE
             ):
                 continue
             os.kill(pid, 0)
@@ -46,7 +54,7 @@ def read_bridge_instances() -> list[Instance]:
                 agents.append(Agent(
                     id=sid,
                     title=title,
-                    dir=os.path.basename(directory) or "global",
+                    dir=folder_name(directory) or "global",
                     full_dir=directory,
                     status=SessionStatus.IDLE if session["status"] == "idle" else SessionStatus.BUSY,
                     parent_id=session.get("parentID"),

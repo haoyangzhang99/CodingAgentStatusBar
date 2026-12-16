@@ -12,6 +12,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.unit.integrations.checks import PrivateFiles, check_xdg_config_home
+
 SCRIPT = (
     Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-antigravity.py"
 )
@@ -30,14 +32,15 @@ QUESTION = {
 }
 
 
-def run(home, *args, payload=None, shell=False):
+def run(home, *args, payload=None, shell=False, env=None):
     command = [sys.executable, "-I", "-S", str(SCRIPT), *args]
     if shell:
         # "; true" stops the shell from exec'ing the script, as some shells do.
         command = ["/bin/sh", "-c", " ".join(f"'{part}'" for part in command) + "; true"]
     return subprocess.run(
         command, input="" if payload is None else json.dumps(payload),
-        capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30,
+        capture_output=True, text=True,
+        env={**os.environ, **(env or {}), "HOME": str(home)}, timeout=30,
     )
 
 
@@ -285,13 +288,36 @@ class TestInstall:
             assert result.returncode == 1 and "left it unchanged" in result.stderr
             assert self.path(home).read_text() == content
 
-    def test_skips_without_antigravity(self, tmp_path, monkeypatch):
+    @staticmethod
+    def module(home, monkeypatch):
+        """The script as if run in a home folder, on a Mac whose /Applications is empty."""
         spec = importlib.util.spec_from_file_location("antigravity_hook", SCRIPT)
         assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
+        monkeypatch.setenv("HOME", str(home))
         spec.loader.exec_module(module)
-        monkeypatch.setattr(module, "GEMINI_DIR", tmp_path / ".gemini")
-        monkeypatch.setattr(module, "HOOKS_FILE", tmp_path / ".gemini/config/hooks.json")
-        monkeypatch.setattr(module, "ANTIGRAVITY_APP", tmp_path / "Antigravity.app")
-        assert module.install() == 0
+        monkeypatch.setattr(module, "ANTIGRAVITY_APPS", [
+            app for app in module.ANTIGRAVITY_APPS if app.is_relative_to(home)
+        ])
+        return module
+
+    def test_skips_without_antigravity(self, tmp_path, monkeypatch):
+        assert self.module(tmp_path, monkeypatch).install() == 0
         assert not (tmp_path / ".gemini").exists()
+
+    def test_finds_the_app_in_your_own_applications_folder(self, tmp_path, monkeypatch):
+        (tmp_path / "Applications/Antigravity.app").mkdir(parents=True)
+        assert self.module(tmp_path, monkeypatch).install() == 0
+        assert (tmp_path / ".gemini/config/hooks.json").exists()
+
+
+def test_hooks_and_status_files_follow_xdg_config_home(home):
+    check_xdg_config_home(home, run, "antigravity", "turn", PAYLOAD, home / ".gemini/config/hooks.json")
+
+
+class TestPrivateFiles(PrivateFiles):
+    SCRIPT = SCRIPT
+    HOOKS_FILE = ".gemini/config/hooks.json"
+
+    def run(self, home, command):
+        return run(home, command)

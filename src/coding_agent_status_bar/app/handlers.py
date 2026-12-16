@@ -12,7 +12,7 @@ from ..utils.logger import info, error
 class HandlersMixin:
     """Mixin providing callback handlers for StatusBarApp."""
 
-    _needs_refresh: bool
+    _wake: threading.Event
     _settings: dict[str, bool]
     _settings_window: Optional[Any]
     _state_lock: threading.Lock
@@ -71,9 +71,9 @@ class HandlersMixin:
             error(f"Could not open Cursor: {exc}")
 
     def _on_refresh(self, _):
-        """Manual refresh callback."""
+        """Make the monitor loop read every app's status again now, then redraw."""
         info("Manual refresh requested")
-        self._needs_refresh = True
+        self._wake.set()
 
     def _open_settings(self, _):
         """Open the Settings window, where each part of the dropdown can be turned off."""

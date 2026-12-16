@@ -2,11 +2,17 @@
 Tests for the loguru-based logger module.
 """
 
+import os
+import subprocess
+import sys
 from io import StringIO
+from pathlib import Path
 
+import pytest
 
 from coding_agent_status_bar.utils.logger import (
     setup_logger,
+    setup_logging,
     get_logger,
     debug,
     info,
@@ -163,8 +169,39 @@ class TestBackwardCompatibility:
         assert log is logger
 
 
+class TestLogFiles:
+    """Where logs go, checked in a fresh process with its own home folder."""
+
+    @staticmethod
+    def run(home, script):
+        src = Path(__file__).resolve().parents[3] / "src"
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=60,
+            env={**os.environ, "HOME": str(home), "PYTHONPATH": str(src)},
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_importing_the_module_writes_nothing(self, tmp_path):
+        self.run(tmp_path, "import coding_agent_status_bar.utils.logger")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_only_the_documented_log_is_written(self, tmp_path):
+        self.run(tmp_path, (
+            "from coding_agent_status_bar.utils.logger import info, setup_logging\n"
+            "setup_logging()\n"
+            "info('Started')\n"
+        ))
+        [log_file] = (tmp_path / "Library/Logs/CodingAgentStatusBar").iterdir()
+        assert log_file.name == "coding-agent-status-bar.log"
+        assert "Started" in log_file.read_text()
+
+
 class TestLogOutput:
     """Tests for actual log output."""
+
+    @pytest.fixture(autouse=True)
+    def logging(self):
+        setup_logging()
 
     def test_info_logs_message(self, capsys):
         """info() produces output."""

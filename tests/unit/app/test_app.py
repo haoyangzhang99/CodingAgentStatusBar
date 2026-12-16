@@ -11,7 +11,7 @@ import json
 import sys
 import os
 import subprocess
-import time
+import threading
 import pytest
 from typing import cast
 from unittest.mock import MagicMock, patch
@@ -340,6 +340,28 @@ class TestUIRefresh:
         else:
             app._build_menu.assert_not_called()
             app._update_title.assert_not_called()
+
+    @pytest.mark.parametrize("missing", ["item", "button", "window"])
+    def test_status_item_that_is_not_ready_does_not_stop_the_redraw(self, mock_dependencies, missing):
+        app = create_app_with_mocks(mock_dependencies)
+        app._build_menu = MagicMock()
+        app._update_title = MagicMock()
+        item = MagicMock()
+        app._nsapp = MagicMock(nsstatusitem=item)
+        if missing == "item":
+            app._nsapp.nsstatusitem = None
+        elif missing == "button":
+            item.button.return_value = None
+        else:
+            item.button.return_value.window.return_value = None
+        app._ui_refresh(None)
+        app._build_menu.assert_called_once_with()
+        assert not getattr(app, "_menu_bar_logged", False)
+
+        # It's logged once the item is in the menu bar.
+        app._nsapp = MagicMock()
+        app._ui_refresh(None)
+        assert app._menu_bar_logged
 
     def test_change_found_while_drawing_is_drawn_next_tick(self, mock_dependencies):
         """A change the monitor thread finds during a redraw must not be lost."""
@@ -930,112 +952,6 @@ class TestCombinedStatus:
         button.setAccessibilityLabel_.assert_called_once_with(f"Agents: {title}")
 
 
-def usage_app(*limits, sessions=(), running=True):
-    """A running Codex or Claude Code with a usage reading."""
-    from coding_agent_status_bar.core.models import HookState, Usage
-
-    return HookState(running=running, sessions=list(sessions), usage=Usage(list(limits), time.time()))
-
-
-def weekly(left, resets=None):
-    from coding_agent_status_bar.core.models import UsageLimit
-
-    return UsageLimit("Weekly", left, resets or time.time() + 86400)
-
-
-class TestUsageReminder:
-    """A low limit shows in the menu bar until the menu is opened."""
-
-    GAUGE = "gauge.with.dots.needle.0percent"
-
-    def test_reminder_comes_after_requests_and_before_working(self, mock_dependencies):
-        from coding_agent_status_bar.app.core import status_for
-
-        codex = usage_app(weekly(8), sessions=[hook_session()])
-        assert status_for(None, codex) == ("Codex: 8% left", self.GAUGE, True)
-        waiting = usage_app(weekly(8), sessions=[hook_session(permission=True)])
-        assert status_for(None, waiting) == ("Awaiting approval", "hand.raised", True)
-        asking = usage_app(weekly(8), sessions=[hook_session(question=True)])
-        assert status_for(None, None, asking)[0] == "Awaiting answer"
-
-    def test_dismissed_reminder_leaves_the_menu_bar(self, mock_dependencies):
-        from coding_agent_status_bar.app.core import status_for
-
-        limit = weekly(8)
-        codex = usage_app(limit, sessions=[hook_session()])
-        dismissed = [{"app": "Codex", "limit": "Weekly", "resets_at": limit.resets_at}]
-        assert status_for(None, codex, dismissed=dismissed) == ("Codex working", "terminal", False)
-
-    def test_opening_the_menu_dismisses_and_remembers(self, mock_dependencies, tmp_path, monkeypatch):
-        from coding_agent_status_bar.core import reminders
-
-        path = tmp_path / "dismissed.json"
-        monkeypatch.setattr(reminders, "dismissed_file", lambda: path)
-        app = create_app_with_mocks(mock_dependencies)
-        app._codex = usage_app(weekly(8))
-        app._update_title()
-        assert get_title(app) == "Codex: 8% left"
-        app._on_menu_open()
-        assert get_title(app) == "Agents idle"
-        assert json.loads(path.read_text())[0]["limit"] == "Weekly"
-
-        restarted = create_app_with_mocks(mock_dependencies)
-        restarted._codex = app._codex
-        restarted._update_title()
-        assert get_title(restarted) == "Agents idle"
-
-    def test_opening_the_menu_without_reminders_changes_nothing(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        app._codex = usage_app(weekly(50))
-        app._update_title = MagicMock()
-        with patch("coding_agent_status_bar.app.core.save_dismissed") as save:
-            app._on_menu_open()
-        save.assert_not_called()
-        app._update_title.assert_not_called()
-
-    def test_menu_is_watched_once(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        app._needs_refresh = False
-        app._nsapp = MagicMock()
-        app._on_menu_open = MagicMock()
-        native = MagicMock()
-        with patch.dict(sys.modules, {"AppKit": native}):
-            app._ui_refresh(None)
-            app._ui_refresh(None)
-        add = native.NSNotificationCenter.defaultCenter.return_value.addObserverForName_object_queue_usingBlock_
-        add.assert_called_once()
-        name, menu, queue, block = add.call_args.args
-        assert name is native.NSMenuDidBeginTrackingNotification
-        assert menu is app._nsapp.nsstatusitem.menu.return_value and queue is None
-        block(object())
-        app._on_menu_open.assert_called_once_with()
-
-    def test_failing_to_watch_the_menu_is_logged_once(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        app._needs_refresh = False
-        app._nsapp = MagicMock()
-        native = MagicMock()
-        native.NSNotificationCenter.defaultCenter.side_effect = RuntimeError("No center")
-        with patch.dict(sys.modules, {"AppKit": native}), \
-             patch("coding_agent_status_bar.app.core.error") as log_error:
-            app._ui_refresh(None)
-            app._ui_refresh(None)
-        log_error.assert_called_once()
-
-    def test_usage_changes_redraw_the_menu(self, mock_dependencies):
-        from coding_agent_status_bar.app.core import hook_fingerprint
-
-        now = time.time()
-        reading = usage_app(weekly(50, now + 100))
-        assert hook_fingerprint(reading) != hook_fingerprint(usage_app(weekly(49, now + 100)))
-        # A newer reading with the same numbers changes nothing shown.
-        newer = usage_app(weekly(50, now + 100))
-        newer.usage.updated = now + 600
-        assert hook_fingerprint(reading) == hook_fingerprint(newer)
-        # A new window can bring back a dismissed reminder, so it redraws too.
-        assert hook_fingerprint(reading) != hook_fingerprint(usage_app(weekly(50, now + 7 * 86400)))
-
-
 class TestSettings:
     """The Settings button and the switches in its window."""
 
@@ -1057,6 +973,8 @@ class TestSettings:
         assert items[-4:] == [app._refresh_item, app._settings_item, None, app._quit_item]
 
     def test_turned_off_parts_leave_the_dropdown(self, mock_dependencies):
+        from coding_agent_status_bar.core.models import HookState
+
         codex_rows = [MockMenuItem("Codex")]
         builder = mock_dependencies["builder_instance"]
         builder.build_dynamic_items.return_value = [MockMenuItem("OpenCode")]
@@ -1064,7 +982,7 @@ class TestSettings:
             lambda state, name, on_select: codex_rows if name == "Codex" and state else []
         )
         app = create_app_with_mocks(mock_dependencies)
-        app._codex = usage_app(weekly(50))
+        app._codex = HookState(running=True)
         app._settings = {
             **app._settings, "show_opencode": False, "show_codex": False,
             "show_claude": False, "show_cursor": False, "show_antigravity": False,
@@ -1083,25 +1001,15 @@ class TestSettings:
         ]
 
     def test_turned_off_apps_leave_the_menu_bar(self, mock_dependencies):
+        from coding_agent_status_bar.core.models import HookState
+
         app = create_app_with_mocks(mock_dependencies)
-        app._codex = usage_app(weekly(8), sessions=[hook_session()])
-        app._update_title()
-        assert get_title(app) == "Codex: 8% left"
-        app._settings = {**app._settings, "codex_usage": False}
+        app._codex = HookState(running=True, sessions=[hook_session()])
         app._update_title()
         assert get_title(app) == "Codex working"
         app._settings = {**app._settings, "codex": False}
         app._update_title()
         assert get_title(app) == "Agents offline"
-
-    def test_hidden_reminders_are_not_dismissed(self, mock_dependencies):
-        app = create_app_with_mocks(mock_dependencies)
-        app._codex = usage_app(weekly(8))
-        app._settings = {**app._settings, "codex_usage": False}
-        with patch("coding_agent_status_bar.app.core.save_dismissed") as save:
-            app._on_menu_open()
-        save.assert_not_called()
-        assert app._dismissed == []
 
     def test_switch_change_is_saved_and_shown(self, mock_dependencies, saved):
         from coding_agent_status_bar.core.settings import load_settings
@@ -1163,10 +1071,13 @@ class TestMain:
         with (
             patch.object(StatusBarApp, "_run_monitor_loop"),
             patch.object(StatusBarApp, "run") as mock_run,
+            patch("coding_agent_status_bar.app.core.setup_logging") as setup_logging,
         ):
             main()
 
             mock_run.assert_called_once()
+            # Importing the app doesn't start logging, so starting it must.
+            setup_logging.assert_called_once_with()
 
 
 # =============================================================================
@@ -1198,7 +1109,7 @@ class TestMonitorLoop:
                 raise item
             return item
 
-        def sleep(_):
+        def wait(_):
             refreshes.append(app._needs_refresh)
             app._needs_refresh = False
 
@@ -1212,7 +1123,7 @@ class TestMonitorLoop:
                   side_effect=lambda: cursor_remaining.pop(0)),
             patch("coding_agent_status_bar.app.core.read_antigravity_state",
                   side_effect=lambda: antigravity_remaining.pop(0)),
-            patch("coding_agent_status_bar.app.core.time.sleep", side_effect=sleep),
+            patch.object(app._wake, "wait", side_effect=wait),
         ):
             app._running = True
             app._run_monitor_loop()
@@ -1227,17 +1138,6 @@ class TestMonitorLoop:
             status=getattr(SessionStatus, status),
         )
         return State(instances=[Instance(port=-1, agents=[agent])], connected=True, updated=updated)
-
-    def test_recovered_limit_without_reset_time_is_forgotten(self, mock_dependencies):
-        from coding_agent_status_bar.core.models import HookState, Usage, UsageLimit
-
-        app = create_app_with_mocks(mock_dependencies)
-        app._dismissed = [{"app": "Codex", "limit": "5-hour", "resets_at": 0}]
-        recovered = HookState(running=True, usage=Usage([UsageLimit("5-hour", 80, 0)], 1))
-        with patch("coding_agent_status_bar.app.core.save_dismissed") as save:
-            self._run(app, [self._state("IDLE", 1)], codex=[recovered])
-        assert app._dismissed == []
-        save.assert_called_once_with([])
 
     def test_logs_and_redraws_only_when_status_changes(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
@@ -1347,7 +1247,7 @@ class TestThreadSafetyAndRefresh:
     """Tests for thread safety and refresh behavior"""
 
     def test_state_access_and_refresh(self, mock_dependencies):
-        """State access should use lock, and refresh should set flag and log."""
+        """State access should use lock, and refresh should wake the monitor loop and log."""
         from coding_agent_status_bar.core.models import State
 
         app = create_app_with_mocks(mock_dependencies)
@@ -1366,7 +1266,46 @@ class TestThreadSafetyAndRefresh:
         app._on_refresh(None)
 
         mock_dependencies["info"].assert_called()
-        assert app._needs_refresh  # Direct boolean assertion
+        assert app._wake.is_set()
+        # Drawing again before reading would only show the old state.
+        assert not app._needs_refresh
+
+    def test_refresh_reads_again_at_once_and_redraws(self, mock_dependencies):
+        """Even when nothing changed, and without waiting for the poll interval."""
+        from coding_agent_status_bar.core.models import State
+
+        app = create_app_with_mocks(mock_dependencies)
+        app.POLL_INTERVAL = 60
+        reads, redrawn = threading.Semaphore(0), threading.Event()
+
+        def read():
+            reads.release()
+            return State(connected=True)
+
+        with (
+            patch("coding_agent_status_bar.app.core.read_bridge_state", side_effect=read),
+            patch("PyObjCTools.AppHelper.callLater",
+                  side_effect=lambda delay, redraw, *args: redrawn.set()) as call_later,
+        ):
+            loop = threading.Thread(target=app._run_monitor_loop, daemon=True)
+            loop.start()
+            assert reads.acquire(timeout=5)
+            assert not reads.acquire(timeout=0.2)
+            call_later.assert_not_called()
+            app._needs_refresh = False
+
+            app._on_refresh(None)
+            assert reads.acquire(timeout=5)
+            assert redrawn.wait(5)
+            assert app._needs_refresh
+            assert call_later.call_args.args[1:] == (app._ui_refresh, None)
+            # One click reads once, then the loop goes back to waiting.
+            assert not reads.acquire(timeout=0.2)
+
+            app._running = False
+            app._wake.set()
+            loop.join(5)
+            assert not loop.is_alive()
 
 
 # =============================================================================
@@ -1396,5 +1335,5 @@ class TestAdditionalCoverage:
 
     def test_removed_features_are_gone(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
-        for attr in ("_usage", "_security_alerts", "_add_security_alert", "_focus_terminal"):
+        for attr in ("_usage", "_dismissed", "_watch_menu", "_security_alerts", "_add_security_alert", "_focus_terminal"):
             assert not hasattr(app, attr)

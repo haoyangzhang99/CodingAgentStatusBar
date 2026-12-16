@@ -25,9 +25,18 @@ import sys
 import time
 from pathlib import Path
 
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, or ~/.config if that's unset or not an absolute path."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / ".config"
+
+
 BUNDLE_ID = "io.github.haoyangzhang99.CodingAgentStatusBar"
-ANTIGRAVITY_APP = Path("/Applications/Antigravity.app")
-CONFIG_DIR = Path.home() / ".config" / "coding-agent-status-bar"
+ANTIGRAVITY_APPS = [
+    folder / "Antigravity.app" for folder in (Path("/Applications"), Path.home() / "Applications")
+]
+CONFIG_DIR = config_home() / "coding-agent-status-bar"
 STATUS_DIR = CONFIG_DIR / "antigravity"
 GEMINI_DIR = Path.home() / ".gemini"
 HOOKS_FILE = GEMINI_DIR / "config" / "hooks.json"
@@ -35,6 +44,7 @@ SCRIPT = Path(__file__).resolve()
 MARKER = "coding-agent-status-bar-antigravity.py"
 # The name of our entry in hooks.json, whose top-level keys name hooks.
 HOOK_NAME = "coding-agent-status-bar"
+BACKUPS = (".bak-coding-agent-status-bar",)
 TIMEOUT = 5
 PRUNE_AFTER = 24 * 60 * 60
 SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh"}
@@ -188,13 +198,20 @@ def is_ours(handler: object) -> bool:
     return isinstance(handler, dict) and MARKER in str(handler.get("command", ""))
 
 
+def our_environment() -> str:
+    """Sets XDG_CONFIG_HOME for our commands if you use it: desktop apps don't get your shell's
+    variables, and every part of the status bar must use the same folder."""
+    home = config_home()
+    return "" if home == Path.home() / ".config" else f"XDG_CONFIG_HOME={shlex.quote(str(home))} "
+
+
 def our_command(argument: str) -> str:
     # Antigravity reads a hook's answer from its output. If Python can't even start the script
     # (moved, deleted, or denied by macOS privacy protection), the printf still gives the same
     # answer and exits 0. The "ask" hook runs only for the question tool, as its matcher says.
     script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
     answer = ALLOW_QUESTION if argument == "ask" else EMPTY
-    return f"{script} || printf '%s' {shlex.quote(answer)}"
+    return f"{our_environment()}{script} || printf '%s' {shlex.quote(answer)}"
 
 
 def our_hook() -> dict:
@@ -226,21 +243,47 @@ def load_hooks() -> dict:
     return config
 
 
+def write_private(path: Path, content: bytes, like: Path) -> None:
+    """Write a new file with the mode of `like`, or readable only by you if that doesn't exist.
+    It's private from the start, since these files can hold secrets."""
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(content)
+        if like.exists():
+            os.fchmod(file.fileno(), stat.S_IMODE(like.stat().st_mode))
+
+
+def tighten_backups(path: Path) -> None:
+    """Earlier versions could leave a backup that more people can read than the file itself."""
+    for name in BACKUPS:
+        backup = path.with_name(path.name + name)
+        try:
+            allowed, current = (stat.S_IMODE(p.stat().st_mode) for p in (path, backup))
+            if current & ~allowed:
+                os.chmod(backup, current & allowed)
+        except OSError:
+            pass
+
+
 def save_hooks(config: dict) -> None:
-    backup = HOOKS_FILE.with_name(HOOKS_FILE.name + ".bak-coding-agent-status-bar")
+    backup = HOOKS_FILE.with_name(HOOKS_FILE.name + BACKUPS[0])
     if HOOKS_FILE.exists() and not backup.exists():
-        backup.write_bytes(HOOKS_FILE.read_bytes())
+        write_private(backup, HOOKS_FILE.read_bytes(), like=HOOKS_FILE)
     HOOKS_FILE.parent.mkdir(parents=True, exist_ok=True)
     temporary = HOOKS_FILE.with_name(f"{HOOKS_FILE.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(config, indent=2) + "\n")
-    if HOOKS_FILE.exists():
-        os.chmod(temporary, stat.S_IMODE(HOOKS_FILE.stat().st_mode))
-    os.replace(temporary, HOOKS_FILE)
+    try:
+        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=HOOKS_FILE)
+        os.replace(temporary, HOOKS_FILE)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def install() -> int:
-    if not (GEMINI_DIR / "config").is_dir() and not ANTIGRAVITY_APP.is_dir():
-        print("Antigravity not found (no ~/.gemini/config folder); skipped the Antigravity hooks.")
+    tighten_backups(HOOKS_FILE)
+    if not (GEMINI_DIR / "config").is_dir() and not any(
+        app.is_dir() for app in ANTIGRAVITY_APPS
+    ):
+        print("Antigravity not found (no app or ~/.gemini/config); skipped the Antigravity hooks.")
         return 0
     try:
         config = load_hooks()
@@ -262,6 +305,7 @@ def install() -> int:
 
 
 def uninstall() -> int:
+    tighten_backups(HOOKS_FILE)
     if not HOOKS_FILE.exists():
         return 0
     try:

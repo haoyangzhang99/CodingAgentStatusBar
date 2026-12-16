@@ -19,12 +19,9 @@ from ..core.monitor.bridge import read_bridge_state
 from ..core.monitor.hooks import (
     read_antigravity_state, read_claude_state, read_codex_state, read_cursor_state,
 )
-from ..core.reminders import (
-    dismiss, forget_recovered, load_dismissed, reminder_for, save_dismissed,
-)
 from ..core.settings import load_settings, visible_states
 from ..ui.menu import MenuBuilder, tint_yellow
-from ..utils.logger import info, error
+from ..utils.logger import info, error, setup_logging
 
 from .handlers import HandlersMixin
 from .menu import MenuMixin
@@ -46,13 +43,11 @@ def status_for(
     claude: Optional[HookState] = None,
     cursor: Optional[HookState] = None,
     antigravity: Optional[HookState] = None,
-    dismissed: Optional[list[dict]] = None,
 ) -> tuple[str, str, bool]:
     """Return (menu bar label, SF Symbol name, needs attention) for all apps together.
 
-    Priority: approvals and questions, then a low-usage reminder not yet dismissed, then
-    working, done and idle. One working session shows its app's name, such as
-    "Codex working"; more show how many, such as "2 working".
+    Priority: approvals and questions, then working, done and idle. One working session shows
+    its app's name, such as "Codex working"; more show how many, such as "2 working".
     """
     if (state is None or not state.connected) and not any(
         hooks is not None and hooks.running for hooks in (codex, claude, cursor, antigravity)
@@ -75,9 +70,6 @@ def status_for(
         return "Awaiting approval", "hand.raised", True
     if question:
         return "Awaiting answer", "questionmark.circle", True
-    reminder = reminder_for({"Codex": codex, "Claude Code": claude}, dismissed or [])
-    if reminder:
-        return reminder, "gauge.with.dots.needle.0percent", True
     busy = [
         (app, s) for app, app_sessions in apps.items()
         for s in app_sessions if s.status == SessionStatus.BUSY
@@ -99,17 +91,12 @@ def hook_fingerprint(hooks: Optional[HookState]) -> tuple:
     """Everything the menu displays about a hook-reported app, for change detection."""
     if hooks is None:
         return ()
-    usage = hooks.usage
     return (hooks.running,) + tuple(
         (
             s.id, s.full_dir, s.status, s.has_pending_ask_user,
             tuple(t.may_need_permission for t in s.tools),
         )
         for s in hooks.sessions
-    ) + (
-        # The reset time isn't shown, but a new window can bring back a dismissed reminder.
-        tuple((limit.name, limit.left, limit.resets_at) for limit in usage.limits)
-        if usage else None,
     )
 
 
@@ -139,10 +126,9 @@ def status_summary(
     claude: Optional[HookState] = None,
     cursor: Optional[HookState] = None,
     antigravity: Optional[HookState] = None,
-    dismissed: Optional[list[dict]] = None,
 ) -> str:
     """One log line describing the status, without session titles or paths."""
-    title = status_for(state, codex, claude, cursor, antigravity, dismissed)[0]
+    title = status_for(state, codex, claude, cursor, antigravity)[0]
     opencode, codex_list, claude_list, cursor_list, antigravity_list = (
         opencode_sessions(state), hook_sessions(codex), hook_sessions(claude),
         hook_sessions(cursor), hook_sessions(antigravity),
@@ -188,10 +174,9 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         self._state_lock = threading.Lock()
         self._running = True
         self._needs_refresh = True
+        self._wake = threading.Event()  # Set to make the monitor loop read again at once
         self._port_names: dict[int, str] = {}
         self._PORT_NAMES_LIMIT = 50
-        # Low-usage reminders you've seen; guarded by _state_lock.
-        self._dismissed: list[dict] = load_dismissed()
         # Replaced, never changed in place; guarded by _state_lock.
         self._settings: dict[str, bool] = load_settings()
         self._settings_window = None
@@ -212,50 +197,19 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
     def _ui_refresh(self, _):
         """Timer callback to refresh UI on main thread."""
         if not getattr(self, "_menu_bar_logged", False) and hasattr(self, "_nsapp"):
-            item = self._nsapp.nsstatusitem
-            window = item.button().window()
-            if window is not None:
+            # rumps creates the status item after the app starts.
+            item = getattr(self._nsapp, "nsstatusitem", None)
+            button = item.button() if item is not None else None
+            window = button.window() if button is not None else None
+            if item is not None and window is not None:
                 info(f"Menu bar ready: visible={item.isVisible()}, frame={window.frame()}")
                 self._menu_bar_logged = True
-        if not getattr(self, "_menu_watched", False) and hasattr(self, "_nsapp"):
-            self._menu_watched = True
-            try:
-                self._watch_menu()
-            except Exception as exc:
-                error(f"Could not watch the menu for low-usage reminders: {exc}")
         if self._needs_refresh:
             # Clear the flag first: a change the monitor finds while the menu is being built
             # sets it again, so the next tick draws it instead of it being lost.
             self._needs_refresh = False
             self._build_menu()
             self._update_title()
-
-    def _watch_menu(self):
-        """Opening the menu dismisses low-usage reminders. rumps has no callback for it."""
-        import AppKit
-
-        menu = self._nsapp.nsstatusitem.menu()
-        self._menu_observer = (
-            AppKit.NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
-                AppKit.NSMenuDidBeginTrackingNotification, menu, None,
-                lambda _notification: self._on_menu_open(),
-            )
-        )
-
-    def _on_menu_open(self):
-        """Move low-usage reminders out of the menu bar; their rows stay yellow."""
-        with self._state_lock:
-            _, codex, claude, _, _ = visible_states(self._settings, None, self._codex, self._claude)
-            apps = {"Codex": codex, "Claude Code": claude}
-            changed = dismiss(apps, self._dismissed, time.time())
-            dismissed = list(self._dismissed)
-        if not changed:
-            return
-        try:
-            save_dismissed(dismissed)
-        except OSError as exc:
-            error(f"Could not save dismissed reminders: {exc}")
-        self._update_title()
 
     def _update_title(self):
         """Update the compact status label and native menu bar presentation."""
@@ -264,11 +218,8 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                 self._settings, self._state, self._codex, self._claude, self._cursor,
                 self._antigravity,
             )
-            dismissed = list(self._dismissed)
 
-        title, symbol, attention = status_for(
-            state, codex, claude, cursor, antigravity, dismissed
-        )
+        title, symbol, attention = status_for(state, codex, claude, cursor, antigravity)
 
         # Keep rumps' plain title in sync before styling its native button.
         self.title = title
@@ -301,6 +252,13 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         button.setAccessibilityLabel_(f"Agents: {title}")
         button.setNeedsDisplay_(True)
 
+    def _redraw_soon(self):
+        """Redraw on the main thread without waiting for the next timer tick."""
+        from PyObjCTools import AppHelper
+
+        # With a delay, even a tiny one, macOS waits for an open menu to close first.
+        AppHelper.callLater(0.01, self._ui_refresh, None)
+
     def _run_monitor_loop(self):
         """Poll OpenCode, Codex, Claude Code, Cursor and Antigravity status files; log and
         redraw only when something changes."""
@@ -310,7 +268,11 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         last_error = None
 
         while self._running:
-            start_time = time.time()
+            start_time = time.monotonic()
+            # Clear before reading, so a click during the read makes the loop read once more.
+            refresh = self._wake.is_set()
+            if refresh:
+                self._wake.clear()
             try:
                 new_state = read_bridge_state()
                 new_codex = read_codex_state()
@@ -323,16 +285,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                     self._claude = new_claude
                     self._cursor = new_cursor
                     self._antigravity = new_antigravity
-                    recovered = forget_recovered(
-                        {"Codex": new_codex, "Claude Code": new_claude}, self._dismissed
-                    )
-                    dismissed = list(self._dismissed)
                     settings = self._settings
-                if recovered:
-                    try:
-                        save_dismissed(dismissed)
-                    except OSError as exc:
-                        error(f"Could not save dismissed reminders: {exc}")
 
                 fingerprint = (
                     state_fingerprint(new_state),
@@ -348,13 +301,15 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                 summary = status_summary(
                     *visible_states(
                         settings, new_state, new_codex, new_claude, new_cursor, new_antigravity
-                    ),
-                    dismissed,
+                    )
                 )
                 if summary != last_summary:
                     last_summary = summary
                     info(f"Status changed: {summary}")
                 last_error = None
+                if refresh:
+                    self._needs_refresh = True
+                    self._redraw_soon()
             except Exception as e:
                 message = f"Monitor error: {e}"
                 # Repeat failures every 2 seconds would flood the log.
@@ -362,14 +317,15 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                     last_error = message
                     error(message)
 
-            elapsed = time.time() - start_time
-            time.sleep(max(0, self.POLL_INTERVAL - elapsed))
+            elapsed = time.monotonic() - start_time
+            self._wake.wait(max(0, self.POLL_INTERVAL - elapsed))
 
         info("Coding Agent Status Bar stopped")
 
 
 def main():
     """Main entry point."""
+    setup_logging()
     app = StatusBarApp()
     app.run()
 

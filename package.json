@@ -2,6 +2,7 @@
   "name": "coding-agent-status-bar",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Dev tools for Coding Agent Status Bar (duplicate-code detection)",
   "scripts": {
     "duplicates": "jscpd src/ --min-lines 5 --min-tokens 50",

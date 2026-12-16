@@ -9,6 +9,7 @@ import test, { mock } from "node:test";
 
 const home = await mkdtemp(join(tmpdir(), "status-bar-launch-test-"));
 process.env.HOME = home;
+delete process.env.XDG_CONFIG_HOME;
 
 const calls = [];
 let nextExitCode = 0;
@@ -71,6 +72,17 @@ test("falls back to the install path if the app ID is unknown", { skip }, async 
 test("the opt-out file disables launching", { skip }, async () => {
   await mkdir(join(home, ".config", "coding-agent-status-bar"), { recursive: true });
   await writeFile(optOut, "");
+  await load();
+  await settle();
+  assert.equal(calls.length, 0);
+});
+
+test("the opt-out file is read from XDG_CONFIG_HOME", { skip }, async (t) => {
+  const xdg = join(home, "xdg");
+  process.env.XDG_CONFIG_HOME = xdg;
+  t.after(() => { delete process.env.XDG_CONFIG_HOME; });
+  await mkdir(join(xdg, "coding-agent-status-bar"), { recursive: true });
+  await writeFile(join(xdg, "coding-agent-status-bar", "no-autolaunch"), "");
   await load();
   await settle();
   assert.equal(calls.length, 0);
