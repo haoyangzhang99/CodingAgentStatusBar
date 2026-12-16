@@ -13,6 +13,9 @@ prompt) and never block, so Cursor behaves as before.
 untouched. Uses the standard library only, so it can run with `python -I -S`.
 """
 
+# So uninstall.sh can fall back to the Python that comes with macOS, which is older.
+from __future__ import annotations
+
 import json
 import os
 import shlex

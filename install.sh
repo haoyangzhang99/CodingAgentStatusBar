@@ -1,7 +1,10 @@
 #!/bin/bash
-# Install Coding Agent Status Bar: the menu bar app, its OpenCode plugin, and its Codex,
-# Claude Code, Cursor and Antigravity hooks.
-# Safe to re-run; use it again after `git pull` or after moving this folder.
+# Install or update Coding Agent Status Bar: the menu bar app, its Claude Code, Codex,
+# Antigravity and Cursor hooks, and its OpenCode plugin.
+#
+# Everything it needs is copied to ~/.local/share/coding-agent-status-bar and runs from there, so
+# the folder you run this from can be moved or deleted afterwards. The copy includes this script;
+# run it from there to repair the install or to add an app you installed later.
 set -euo pipefail
 
 APP_NAME="Coding Agent Status Bar"
@@ -20,19 +23,30 @@ PLUGIN_DIR="$CONFIG_HOME/opencode/plugins"
 PLUGIN="$PLUGIN_DIR/coding-agent-status-bar.js"
 MARKER="Installed by Coding Agent Status Bar"
 CONFIG_DIR="$CONFIG_HOME/coding-agent-status-bar"
+# The same rule for $XDG_DATA_HOME.
+DEFAULT_DATA_HOME="$HOME/.local/share"
+case "${XDG_DATA_HOME:-}" in
+    /*) DATA_HOME="${XDG_DATA_HOME%/}" ;;
+    *) DATA_HOME="$DEFAULT_DATA_HOME" ;;
+esac
+DATA_DIR="$DATA_HOME/coding-agent-status-bar"
 PYTHON_VERSION="${CASB_PYTHON:-3.12}"
 LAUNCH=1
 
 usage() {
     cat <<EOF
-Usage: ./install.sh [--no-launch]
+Usage: install.sh [--no-launch]
 
-Builds "$APP_NAME.app" into ~/Applications, installs the OpenCode plugin
-into ~/.config/opencode/plugins, and adds Codex hooks to ~/.codex/hooks.json,
-Claude Code hooks to ~/.claude/settings.json, Cursor hooks to
-~/.cursor/hooks.json and Antigravity hooks to ~/.gemini/config/hooks.json
-if those apps are installed. Uses XDG_CONFIG_HOME, CODEX_HOME and
-CLAUDE_CONFIG_DIR instead of ~/.config, ~/.codex and ~/.claude if you set them.
+Installs or updates "$APP_NAME":
+  - copies what it needs to ~/.local/share/coding-agent-status-bar
+  - builds "$APP_NAME.app" into ~/Applications
+  - adds hooks for Claude Code (~/.claude/settings.json), Codex
+    (~/.codex/hooks.json), Antigravity (~/.gemini/config/hooks.json) and Cursor
+    (~/.cursor/hooks.json), and a plugin for OpenCode
+    (~/.config/opencode/plugins), for those you have
+
+Uses XDG_DATA_HOME, XDG_CONFIG_HOME, CLAUDE_CONFIG_DIR and CODEX_HOME instead of
+~/.local/share, ~/.config, ~/.claude and ~/.codex if you set them.
 Requires macOS, uv, and Xcode Command Line Tools.
 
   --no-launch   Install without starting the app afterwards.
@@ -58,6 +72,7 @@ stop_installed_app() {
     for pid in $(pgrep -f "/Contents/MacOS/$2" 2>/dev/null || true); do
         case "$(ps -o command= -p "$pid" 2>/dev/null)" in
             "$1/Contents/MacOS/$2"*)
+                WAS_RUNNING=1
                 kill "$pid" 2>/dev/null || true
                 for _ in 1 2 3 4 5 6 7 8 9 10; do
                     kill -0 "$pid" 2>/dev/null || break
@@ -68,26 +83,111 @@ stop_installed_app() {
     done
 }
 
+# Put a folder in place of another one. The two trade places in a single step, so a hook that runs
+# meanwhile always finds its script. Without an existing folder, it's just moved there.
+# Usage: swap <python> <new folder> <folder to replace>
+swap() {
+    "$1" -I -S - "$2" "$3" <<'EOF'
+import ctypes, os, sys
+
+new, old = map(os.fsencode, sys.argv[1:])
+RENAME_SWAP = 2
+if not os.path.lexists(old):
+    os.rename(new, old)
+elif ctypes.CDLL(None).renamex_np(new, old, RENAME_SWAP) != 0:
+    # Some file systems, such as network ones, can't do that.
+    aside = new + b".aside"
+    os.rename(old, aside)
+    try:
+        os.rename(new, old)
+    except OSError:
+        os.rename(aside, old)
+        raise
+    os.rename(aside, new)
+EOF
+}
+
+# Runs however the script ends. Unless the new version is in place, the previous one is put back.
+WORK=""
+WAS_RUNNING=0
+HAD_DATA=0
+RAN_FROM_PROJECT=0
+DATA_REPLACED=0
+APP_REPLACED=0
+COMPLETE=0
+put_back() {
+    if [ "$APP_REPLACED" = 1 ]; then
+        rm -rf "$APP"
+        if [ -d "$WORK/old.app" ]; then mv "$WORK/old.app" "$APP" || return 1; fi
+    fi
+    if [ "$DATA_REPLACED" = 1 ]; then
+        if [ "$HAD_DATA" = 1 ]; then
+            swap "$WORK/new/.venv/bin/python" "$WORK/new" "$DATA_DIR" || return 1
+        else
+            rm -rf "$DATA_DIR"
+        fi
+    fi
+}
+finish() {
+    local status=$?
+    trap - EXIT
+    trap '' INT TERM HUP
+    if [ "$COMPLETE" = 0 ]; then
+        if ! put_back; then
+            echo "Could not put back the previous version. It's in $WORK." >&2
+            WORK=""
+        elif [ -d "$APP" ]; then
+            echo "The version you had is still installed and still works." >&2
+        fi
+    fi
+    if [ "$status" != 0 ] && [ "$WAS_RUNNING" = 1 ] && [ "$LAUNCH" = 1 ]; then
+        open "$APP" || true
+    fi
+    if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+    exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
 step "Checking requirements"
 [ "$(uname -s)" = Darwin ] || fail "Coding Agent Status Bar only runs on macOS."
 command -v uv >/dev/null 2>&1 ||
-    fail "uv is required. Install it with 'brew install uv' (see https://docs.astral.sh/uv/), then re-run this script."
+    fail "uv is required. Install it with 'brew install uv' (see https://docs.astral.sh/uv/), then run this again."
 xcode-select -p >/dev/null 2>&1 ||
-    fail "Xcode Command Line Tools are required. Run 'xcode-select --install', then re-run this script."
-case "$REPO" in
-    *\"*|*\\*) fail "Move this folder to a path without quotes or backslashes: $REPO" ;;
+    fail "Xcode Command Line Tools are required. Run 'xcode-select --install', then run this again."
+case "$DATA_DIR" in
+    *\"*|*\\*) fail "XDG_DATA_HOME can't contain quotes or backslashes: $DATA_HOME" ;;
 esac
 case "$CONFIG_HOME" in
     *\"*|*\\*) fail "XDG_CONFIG_HOME can't contain quotes or backslashes: $CONFIG_HOME" ;;
 esac
-if [ ! -d "/Applications/OpenCode.app" ] && [ ! -d "$HOME/Applications/OpenCode.app" ]; then
-    warn "The OpenCode desktop app was not found. The status bar needs OpenCode running with the plugin loaded."
-fi
+
+# Everything is built and checked in a folder next to the installed copy, then swapped in.
+step "Copying the app's files"
+mkdir -p "$DATA_HOME" "$APP_DIR"
+# Left by an install that was killed.
+find "$DATA_HOME" -maxdepth 1 -name ".coding-agent-status-bar.??????" -mmin +60 -exec rm -rf {} +
+WORK="$(mktemp -d "$DATA_HOME/.coding-agent-status-bar.XXXXXX")"
+NEW="$WORK/new"
+mkdir -p "$NEW/assets"
+for name in src integrations pyproject.toml uv.lock README.md LICENSE install.sh uninstall.sh; do
+    cp -R "$REPO/$name" "$NEW/$name"
+done
+cp "$REPO/assets/AppIcon.icns" "$NEW/assets/AppIcon.icns"
+find "$NEW" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 step "Installing Python $PYTHON_VERSION and dependencies"
-# uv-managed Python ships the shared libpython that the native launcher embeds.
-(cd "$REPO" && UV_PYTHON_PREFERENCE=only-managed uv sync --no-dev --locked --python "$PYTHON_VERSION")
-PY="$REPO/.venv/bin/python"
+# uv-managed Python ships the shared libpython that the native launcher embeds. The environment is
+# relocatable, since it's moved into place with the rest.
+(
+    cd "$NEW"
+    unset VIRTUAL_ENV
+    export UV_PYTHON_PREFERENCE=only-managed UV_PROJECT_ENVIRONMENT="$NEW/.venv"
+    uv venv --quiet --relocatable --python "$PYTHON_VERSION" .venv
+    uv sync --no-dev --locked --no-editable --python "$PYTHON_VERSION"
+)
+PY="$NEW/.venv/bin/python"
 [ -x "$PY" ] || fail "uv did not create $PY."
 
 step "Building $APP_NAME.app"
@@ -97,19 +197,14 @@ PYVER="$("$PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 VERSION="$("$PY" -c 'import importlib.metadata as m; print(m.version("coding-agent-status-bar"))')"
 [ -f "$LIBDIR/libpython$PYVER.dylib" ] || fail "libpython$PYVER.dylib not found in $LIBDIR."
 
-BUILD="$(mktemp -d)"
-trap 'rm -rf "$BUILD"' EXIT
-STAGE="$BUILD/$APP_NAME.app"
+STAGE="$WORK/$APP_NAME.app"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
-cp "$REPO/assets/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
+cp "$NEW/assets/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 # The Dock and Finder start the app without your shell's variables, so build the folder in.
 CONFIG_FLAG=()
 if [ "$CONFIG_HOME" != "$DEFAULT_CONFIG_HOME" ]; then
     CONFIG_FLAG=(-DSTATUS_BAR_CONFIG_HOME="\"$CONFIG_HOME\"")
 fi
-clang -O2 "$REPO/integrations/launcher.m" -o "$STAGE/Contents/MacOS/$EXEC_NAME" \
-    -framework Foundation -I"$INCLUDE" -L"$LIBDIR" -Wl,-rpath,"$LIBDIR" -lpython"$PYVER" \
-    -DPYTHON_EXECUTABLE="\"$PY\"" ${CONFIG_FLAG[@]+"${CONFIG_FLAG[@]}"}
 cat >"$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -139,14 +234,36 @@ cat >"$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 plutil -lint -s "$STAGE/Contents/Info.plist" || fail "Generated Info.plist is invalid."
-codesign --force --sign - "$STAGE" 2>"$BUILD/codesign.log" ||
-    fail "Code signing failed: $(cat "$BUILD/codesign.log")"
+# Usage: build_launcher <python to run the app with>
+build_launcher() {
+    clang -O2 "$NEW/integrations/launcher.m" -o "$STAGE/Contents/MacOS/$EXEC_NAME" \
+        -framework Foundation -I"$INCLUDE" -L"$LIBDIR" -Wl,-rpath,"$LIBDIR" -lpython"$PYVER" \
+        -DPYTHON_EXECUTABLE="\"$1\"" ${CONFIG_FLAG[@]+"${CONFIG_FLAG[@]}"}
+    codesign --force --sign - "$STAGE" 2>"$WORK/codesign.log" ||
+        fail "Code signing failed: $(cat "$WORK/codesign.log")"
+}
+# Check the new version where it was built, before touching the installed one.
+build_launcher "$PY"
 "$STAGE/Contents/MacOS/$EXEC_NAME" --check || fail "The app failed its self-check."
+build_launcher "$DATA_DIR/.venv/bin/python"
 
+step "Installing to $DATA_DIR"
+if [ -e "$DATA_DIR" ] || [ -L "$DATA_DIR" ]; then HAD_DATA=1; fi
 stop_installed_app "$APP" "$EXEC_NAME"
-mkdir -p "$APP_DIR"
-rm -rf "$APP"
+swap "$PY" "$NEW" "$DATA_DIR"
+DATA_REPLACED=1
+PY="$DATA_DIR/.venv/bin/python"
+if [ -d "$APP" ]; then
+    # Versions before 1.0 ran from the project folder.
+    if [ "$HAD_DATA" = 0 ]; then RAN_FROM_PROJECT=1; fi
+    mv "$APP" "$WORK/old.app"
+fi
+APP_REPLACED=1
 mv "$STAGE" "$APP"
+"$APP/Contents/MacOS/$EXEC_NAME" --check >/dev/null || fail "The app failed its self-check."
+COMPLETE=1
+# An agent that started meanwhile may have opened the old version again.
+stop_installed_app "$APP" "$EXEC_NAME"
 echo "Installed $APP"
 
 # This app was called OpenCode Status Bar before. Remove that install; the hook scripts
@@ -186,59 +303,113 @@ if [ "$CONFIG_HOME" != "$DEFAULT_CONFIG_HOME" ] && [ -d "$OLD_CONFIG_DIR" ]; the
     fi
 fi
 
-step "Installing the OpenCode plugin"
-mkdir -p "$PLUGIN_DIR"
-if [ -e "$PLUGIN" ] && ! grep -q "$MARKER" "$PLUGIN"; then
-    BACKUP="$PLUGIN.backup-$(date +%Y%m%d%H%M%S)"
-    mv "$PLUGIN" "$BACKUP"
-    warn "Moved an existing, unrelated $PLUGIN to $BACKUP."
-fi
-PLUGIN_URL="$("$PY" -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' \
-    "$REPO/integrations/coding-agent-status-bar.js")"
-# Load the plugin from this folder, so `git pull` updates it on the next OpenCode restart.
-printf '// %s. Re-run install.sh if you move the project folder.\nexport { default } from "%s";\n' \
-    "$MARKER" "$PLUGIN_URL" >"$PLUGIN.tmp"
-mv "$PLUGIN.tmp" "$PLUGIN"
-echo "Installed $PLUGIN"
-
-step "Installing the Codex hooks"
-"$PY" "$REPO/integrations/coding-agent-status-bar-codex.py" install ||
-    warn "Could not add the Codex hooks. The rest of the status bar still works."
+NEXT=()
+next_step() {
+    local line
+    for line in ${NEXT[@]+"${NEXT[@]}"}; do [ "$line" != "$1" ] || return 0; done
+    NEXT+=("$1")
+}
+# Run a hook script's install command, and note what to do next if it changed anything.
+# Usage: add_hooks <name> <script> <next step> [<next step if it replaced earlier hooks>]
+add_hooks() {
+    local output
+    if ! output="$("$PY" "$DATA_DIR/integrations/coding-agent-status-bar-$2.py" install)"; then
+        warn "Could not add the $1 hooks. The rest of the status bar still works."
+        return
+    fi
+    printf '%s\n' "$output"
+    case "$output" in
+        *"Added the "*) next_step "$3" ;;
+        *"Updated the "*) next_step "${4:-$3}" ;;
+    esac
+}
 
 step "Installing the Claude Code hooks"
-"$PY" "$REPO/integrations/coding-agent-status-bar-claude.py" install ||
-    warn "Could not add the Claude Code hooks. The rest of the status bar still works."
+CLAUDE_NEXT="Claude Code: nothing to do. New sessions report their status."
+add_hooks "Claude Code" claude "$CLAUDE_NEXT"
+# Other profiles that already have the hooks, such as ~/.claude-work, so that they move along.
+for file in "$HOME"/.claude*/settings.json; do
+    folder="$(dirname "$file")"
+    if [ "$folder" != "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] &&
+        grep -qs "status-bar-claude\.py" "$file"; then
+        CLAUDE_CONFIG_DIR="$folder" add_hooks "Claude Code" claude "$CLAUDE_NEXT"
+    fi
+done
 
-step "Installing the Cursor hooks"
-"$PY" "$REPO/integrations/coding-agent-status-bar-cursor.py" install ||
-    warn "Could not add the Cursor hooks. The rest of the status bar still works."
+step "Installing the Codex hooks"
+CODEX_NEXT="Codex: trust the hooks. Codex skips them until you do. Start a new Codex
+  session, run /hooks and trust the Coding Agent Status Bar hooks."
+CODEX_AGAIN="Codex: TRUST THE HOOKS AGAIN. Their commands changed, so Codex skips them until
+  you do. Start a new Codex session, run /hooks and trust the Coding Agent Status
+  Bar hooks."
+add_hooks Codex codex "$CODEX_NEXT" "$CODEX_AGAIN"
+if [ "${CODEX_HOME:-$HOME/.codex}" != "$HOME/.codex" ] &&
+    grep -qs "status-bar-codex\.py" "$HOME/.codex/hooks.json"; then
+    CODEX_HOME="$HOME/.codex" add_hooks Codex codex "$CODEX_NEXT" "$CODEX_AGAIN"
+fi
 
 step "Installing the Antigravity hooks"
-"$PY" "$REPO/integrations/coding-agent-status-bar-antigravity.py" install ||
-    warn "Could not add the Antigravity hooks. The rest of the status bar still works."
+add_hooks Antigravity antigravity "Antigravity: quit and reopen it, so it loads the hooks."
+
+step "Installing the Cursor hooks"
+add_hooks Cursor cursor "Cursor: nothing to do. Chats report their status from their next message."
+
+opencode_found() {
+    [ -d "/Applications/OpenCode.app" ] || [ -d "$HOME/Applications/OpenCode.app" ] ||
+        command -v opencode >/dev/null 2>&1
+}
+
+if opencode_found || grep -qs "$MARKER" "$PLUGIN"; then
+    step "Installing the OpenCode plugin"
+    mkdir -p "$PLUGIN_DIR"
+    if [ -e "$PLUGIN" ] && ! grep -q "$MARKER" "$PLUGIN"; then
+        BACKUP="$PLUGIN.backup-$(date +%Y%m%d%H%M%S)"
+        mv "$PLUGIN" "$BACKUP"
+        warn "Moved an existing, unrelated $PLUGIN to $BACKUP."
+    fi
+    PLUGIN_URL="$("$PY" -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' \
+        "$DATA_DIR/integrations/coding-agent-status-bar.js")"
+    printf '// %s. Run its install.sh again to repair this.\nexport { default } from "%s";\n' \
+        "$MARKER" "$PLUGIN_URL" >"$PLUGIN.tmp"
+    mv "$PLUGIN.tmp" "$PLUGIN"
+    echo "Installed $PLUGIN"
+    if opencode_found; then
+        next_step "OpenCode: quit it fully (Cmd+Q) and reopen it, so it loads the plugin."
+    fi
+fi
+
+# A copy from before you set XDG_DATA_HOME. Nothing uses it anymore.
+if [ "$DATA_HOME" != "$DEFAULT_DATA_HOME" ]; then
+    rm -rf "$DEFAULT_DATA_HOME/coding-agent-status-bar"
+fi
 
 if [ "$LAUNCH" = 1 ]; then
     open "$APP"
 fi
 
+printf '\nDone.'
+if [ "${#NEXT[@]}" -gt 0 ]; then
+    printf ' Next steps:\n'
+    for line in "${NEXT[@]}"; do printf '\n  %s\n' "$line"; done
+else
+    printf '\n'
+fi
 cat <<EOF
 
-Done. Next steps:
-  For OpenCode: fully quit it (Cmd+Q) and reopen it, so it loads the plugin.
-  Until then the dropdown shows "No OpenCode instances". After that, OpenCode
-  opens "$APP_NAME" automatically whenever it starts.
-
-  For Codex: start a new Codex session, run /hooks and trust the
-  Coding Agent Status Bar hooks. Codex skips them until you do.
-
-  For Claude Code: nothing to do. New sessions report their status.
-
-  For Cursor: nothing to do. Cursor reloads its hooks on its own, and each
-  agent chat reports its status from its next message.
-
-  For Antigravity: quit and reopen Antigravity so it loads the hooks. Each
-  conversation reports its status from its next message.
+If you install another of these agents later, run this to add it:
+  "$DATA_DIR/install.sh"
 
 If the icon is hidden behind the notch or other menu bar icons, hold Command
 and drag it further right.
 EOF
+# Homebrew manages its own copy.
+case "$REPO/" in
+    "$(cd "$DATA_DIR" && pwd -P)/"|*/Cellar/*) ;;
+    *)
+        printf '\nNothing runs from this folder, so you can delete it:\n  %s\n' "$REPO"
+        if [ "$RAN_FROM_PROJECT" = 1 ]; then
+            echo "Your previous version did run from its project folder. Restart the agent sessions you"
+            echo "have open before deleting that one."
+        fi
+        ;;
+esac

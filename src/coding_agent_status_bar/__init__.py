@@ -1,6 +1,6 @@
 """
-Coding Agent Status Bar - macOS menu bar status for OpenCode, Codex, Claude Code, Cursor
-and Antigravity
+Coding Agent Status Bar - macOS menu bar status for Claude Code, Codex, Antigravity, Cursor
+and OpenCode
 """
 
 from importlib.metadata import PackageNotFoundError, version

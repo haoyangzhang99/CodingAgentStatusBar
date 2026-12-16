@@ -5,7 +5,7 @@
 static const unsigned long long MAX_LOG_SIZE = 1024 * 1024;
 
 // Native executable for "Coding Agent Status Bar.app". install.sh compiles it with
-// PYTHON_EXECUTABLE set to the project's virtual environment interpreter and, if you use
+// PYTHON_EXECUTABLE set to the Python in ~/.local/share/coding-agent-status-bar and, if you use
 // XDG_CONFIG_HOME, STATUS_BAR_CONFIG_HOME set to it.
 int main(int argc, char **argv) {
     @autoreleasepool {

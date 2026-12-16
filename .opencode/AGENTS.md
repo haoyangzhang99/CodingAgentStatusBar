@@ -1,7 +1,7 @@
 # Project Instructions: Coding Agent Status Bar
 
-A macOS menu bar app showing whether OpenCode, Codex, Claude Code, Cursor and Antigravity are
-working, done, or waiting for the user. Read `DEVELOPMENT.md` for the layout.
+A macOS menu bar app showing whether Claude Code, Codex and Antigravity, and optionally Cursor and
+OpenCode, are working, done, or waiting for the user. Read `DEVELOPMENT.md` for the layout.
 
 ## Scope
 
@@ -13,6 +13,9 @@ working, done, or waiting for the user. Read `DEVELOPMENT.md` for the layout.
 - The app makes no network requests and never reads the apps' own session files.
   The plugin and the hooks must not write prompts, messages, tool arguments, tool output, or
   credentials. Notifications name only the app and the project folder.
+- The installed app, hooks and plugin run from `~/.local/share/coding-agent-status-bar`, never from the
+  project folder. Their paths must stay the same between versions: Codex stops trusting hooks whose
+  command changes.
 - Menu bar and dropdown icons are monochrome SF Symbol templates, except yellow for attention states.
   List apps in the order of `APPS` in `core/apps.py`.
   Don't add emoji to menu text.
@@ -33,7 +36,7 @@ working, done, or waiting for the user. Read `DEVELOPMENT.md` for the layout.
 uv run pytest tests/ -q                                  # Python tests
 node --test --experimental-test-module-mocks tests/*.test.mjs   # plugin tests
 make run                                                 # run from source
-./install.sh                                             # rebuild and reinstall the app
+make install                                             # install this version of the app and hooks
 ```
 
 ## Code Analysis Tools

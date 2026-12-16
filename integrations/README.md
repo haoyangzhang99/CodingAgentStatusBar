@@ -1,7 +1,19 @@
 # Integration Details
 
-Two pieces connect the OpenCode desktop app to the menu bar, and Codex, Claude Code, Cursor and
-Antigravity hooks add those apps' status. `install.sh` builds and installs all six.
+Claude Code, Codex, Antigravity and Cursor report their status through hooks, and OpenCode through a
+plugin. `install.sh` copies these and the app to `~/.local/share/coding-agent-status-bar` (`<data>` below)
+and sets them up for the agents you have.
+
+## Installing
+
+`install.sh` builds the new version, with its own Python environment, in a hidden folder next to `<data>`
+and checks that it starts. Only then does it trade places with the installed copy, in one step
+(`renamex_np` with `RENAME_SWAP`), so a hook that runs at that moment always finds its script. If
+anything fails up to the point where the new app is in place and starts, the previous copy and app are
+put back. Since the paths stay the same, hook commands don't change from one version to the next, and
+Codex keeps trusting them.
+
+Claude Code hooks are also updated and removed in every other `~/.claude*` folder that has them.
 
 ## Folders
 
@@ -9,6 +21,7 @@ Every part finds its files the same way, so they always agree:
 
 - `$XDG_CONFIG_HOME` replaces `~/.config` (for status files, settings, `no-autolaunch` and the
   OpenCode plugin) if it's an absolute path.
+- `$XDG_DATA_HOME` replaces `~/.local/share` (for the installed copy) if it's an absolute path.
 - `$CODEX_HOME` replaces `~/.codex`, and `$CLAUDE_CONFIG_DIR` replaces `~/.claude`, when adding and
   removing hooks.
 
@@ -78,13 +91,14 @@ While `~/.config/coding-agent-status-bar/no-autolaunch` exists, this is off; **O
 starts** in Settings creates and removes that file. Launching only happens on macOS; tests replace
 the launcher (`tests/coding-agent-status-bar-launch.test.mjs`).
 
-The installed file `~/.config/opencode/plugins/coding-agent-status-bar.js` only re-exports this file,
-so `git pull` updates the plugin the next time OpenCode starts.
+The installed file `~/.config/opencode/plugins/coding-agent-status-bar.js` only re-exports this file from
+`<data>`, so after an update the new plugin loads the next time OpenCode starts. `install.sh` adds it if
+it finds OpenCode.app in an Applications folder or the `opencode` command, or if it's there already.
 
 ## Codex Hooks (`coding-agent-status-bar-codex.py`)
 
 Codex runs this script on its lifecycle events, as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-codex.py <argument> || true`, with the event's
+`<data>/.venv/bin/python -I -S coding-agent-status-bar-codex.py <argument> || true`, with the event's
 JSON on stdin. The script uses only the standard library, never prints, and always exits 0, so it
 can't block or change anything Codex does. The `|| true` matters: if Python can't start the script
 (moved, deleted, or denied by macOS privacy protection) it exits 2, and a `UserPromptSubmit` or
@@ -116,7 +130,7 @@ file mode `0600` in a `0700` directory:
 `~/.codex/hooks.json`, with a 3-second timeout, and backs the file up once to
 `hooks.json.bak-coding-agent-status-bar`. Codex trusts hooks by their position and exact command, so
 existing hooks are never moved, and re-running it changes nothing unless the command changed
-(for example, after moving this folder). `uninstall` removes only hooks whose command contains
+(for example, from a version before 1.0, which ran from the project folder). `uninstall` removes only hooks whose command contains
 `coding-agent-status-bar-codex.py`. Both refuse to rewrite a file they can't parse. Both also
 treat `opencode-status-bar-codex.py`, the script's name before the app was renamed from
 OpenCode Status Bar, as ours, and keep a `hooks.json.bak-opencode-status-bar` backup by
@@ -128,7 +142,7 @@ renaming it.
 ## Claude Code Hooks (`coding-agent-status-bar-claude.py`)
 
 A standalone script that works like the Codex one, run as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-claude.py <argument> || true`. The `|| true`
+`<data>/.venv/bin/python -I -S coding-agent-status-bar-claude.py <argument> || true`. The `|| true`
 matters: if Python can't start the script (moved, deleted, or denied by macOS privacy protection) it
 exits 2, and a `UserPromptSubmit` or `PreToolUse` hook that exits 2 blocks your prompt or Claude's
 tool call. Claude Code reports more than Codex, so its status files add `"question": true` while Claude
@@ -175,7 +189,7 @@ earlier versions saved.
 ## Cursor Hooks (`coding-agent-status-bar-cursor.py`)
 
 A standalone script like the Codex one, run as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-cursor.py <argument> || printf ...` from
+`<data>/.venv/bin/python -I -S coding-agent-status-bar-cursor.py <argument> || printf ...` from
 Cursor's user hooks in `~/.cursor/hooks.json`. Cursor runs these for its agent chats in the desktop
 app and for the `agent` CLI:
 
@@ -210,7 +224,7 @@ Claude Code started in Cursor's terminal still is.
 ## Antigravity Hooks (`coding-agent-status-bar-antigravity.py`)
 
 A standalone script like the Cursor one, run as
-`<repo>/.venv/bin/python -I -S coding-agent-status-bar-antigravity.py <argument> || printf ...`
+`<data>/.venv/bin/python -I -S coding-agent-status-bar-antigravity.py <argument> || printf ...`
 from a hook named `coding-agent-status-bar` in Antigravity's global `~/.gemini/config/hooks.json`.
 The Antigravity app, its IDE and its CLI all run the hooks in that file:
 
@@ -284,7 +298,7 @@ The app bundle's executable embeds Python rather than running a separate `python
 A script that starts a bare Python interpreter loses the app's identity, and on macOS 26 the
 menu bar item then fails to appear.
 
-`install.sh` compiles `launcher.m` against the uv-managed Python in `.venv`, which provides the
+`install.sh` compiles `launcher.m` against the uv-managed Python in `<data>/.venv`, which provides the
 required shared `libpython`. Running the executable with `--check` prints the bundle identifier
 and verifies the Python imports without starting the app. Launcher output goes to
 `~/Library/Logs/CodingAgentStatusBar/launcher.log`; when that's over 1 MB at startup, it's renamed to
