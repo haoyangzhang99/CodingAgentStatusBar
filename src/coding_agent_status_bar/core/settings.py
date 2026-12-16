@@ -21,17 +21,20 @@ VERSION = 2
 @dataclass(frozen=True)
 class Setting:
     key: str
-    # With an app's key, it's on by default only while that app is installed. Others always are.
+    default: bool = True
+    # With an app's key, it's on by default only while that app is installed.
     app: str = ""
 
     def default_for(self, installed: Collection[str]) -> bool:
-        return not self.app or self.app in installed
+        return self.app in installed if self.app else self.default
 
 
 SETTINGS: list[Setting] = [
     *(Setting(app.key) for app in APPS),
     *(Setting(f"show_{app.key}", app=app.key) for app in APPS),
     Setting("refresh"),
+    Setting("notify_attention", default=False),
+    Setting("notify_done", default=False),
 ]
 SETTINGS_BY_KEY: dict[str, Setting] = {setting.key: setting for setting in SETTINGS}
 

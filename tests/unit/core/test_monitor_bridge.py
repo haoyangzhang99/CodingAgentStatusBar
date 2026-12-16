@@ -44,6 +44,19 @@ def test_another_process_with_the_same_id_is_ignored(snapshot, monkeypatch):
     assert bridge.read_bridge_instances() == []
 
 
+@pytest.mark.parametrize("sent,read", [
+    ({}, (0, 0)), ({"asked": 5, "finished": 6}, (5, 6)),
+    ({"asked": "5", "finished": True}, (0, 0)), ({"asked": float("nan")}, (0, 0)),
+])
+def test_times_are_optional(snapshot, sent, read):
+    """A plugin loaded before an update doesn't send them."""
+    path, data = snapshot
+    data["sessions"][0].update(sent)
+    path.write_text(json.dumps(data))
+    [agent] = bridge.read_bridge_instances()[0].agents
+    assert (agent.asked, agent.finished) == read
+
+
 @pytest.mark.parametrize("status", ["busy", "retry", "idle"])
 def test_bridge_status_and_native_attention(snapshot, status):
     path, data = snapshot

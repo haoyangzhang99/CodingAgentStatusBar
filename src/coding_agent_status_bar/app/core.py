@@ -14,7 +14,8 @@ from typing import Optional
 
 import rumps
 
-from ..core.apps import installed_apps
+from ..core.apps import APPS, installed_apps
+from ..core.events import ATTENTION, Event, EventTracker
 from ..core.models import Agent, HookState, State, SessionStatus
 from ..core.monitor.bridge import read_bridge_state
 from ..core.monitor.hooks import (
@@ -22,6 +23,7 @@ from ..core.monitor.hooks import (
 )
 from ..core.settings import current_settings, load_choices, visible_states
 from ..ui.menu import MenuBuilder, tint_yellow
+from ..ui.notifications import Notifier
 from ..utils.logger import info, error, setup_logging
 
 from .handlers import HandlersMixin
@@ -164,6 +166,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
     """
 
     POLL_INTERVAL = 2  # seconds
+    NOTIFIED_LIMIT = 100
 
     def __init__(self):
         super().__init__(
@@ -190,6 +193,14 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         self._settings: dict[str, bool] = current_settings(self._choices, self._installed)
         self._settings_window = None
 
+        # Notifications
+        self._events = EventTracker()
+        self._notifier = Notifier(self._on_notification_click)
+        # Event ID -> its session, for a notification clicked after the session is gone.
+        self._notified: dict[str, Agent] = {}
+        if self._settings["notify_attention"] or self._settings["notify_done"]:
+            self._notifier.ask()
+
         # Menu builder
         self._menu_builder = MenuBuilder(self._port_names, self._PORT_NAMES_LIMIT)
 
@@ -215,6 +226,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                 self._menu_bar_logged = True
         self._check_installed()
         if self._settings_window is not None and self._settings_window.is_visible():
+            self._notifier.check()
             self._update_settings_window()
         if self._needs_refresh:
             # Clear the flag first: a change the monitor finds while the menu is being built
@@ -231,6 +243,35 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                 self._installed = installed
                 self._settings = current_settings(self._choices, installed)
             self._needs_refresh = True
+
+    def _sessions_by_app(self) -> dict[str, list[Agent]]:
+        with self._state_lock:
+            return {
+                "claude": hook_sessions(self._claude),
+                "codex": hook_sessions(self._codex),
+                "antigravity": hook_sessions(self._antigravity),
+                "cursor": hook_sessions(self._cursor),
+                "opencode": opencode_sessions(self._state),
+            }
+
+    def _notify(self):
+        """Send the notifications you turned on for what changed since the last reading."""
+        by_app = self._sessions_by_app()
+        # Follow every session whatever the settings are, so turning a switch on later doesn't
+        # report what already happened.
+        events = self._events.update((app, s) for app in APPS for s in by_app[app.key])
+        for event in events:
+            if self._wants(event):
+                self._notified.pop(event.id, None)
+                self._notified[event.id] = event.agent
+                if len(self._notified) > self.NOTIFIED_LIMIT:
+                    del self._notified[next(iter(self._notified))]
+                self._notifier.send(event)
+
+    def _wants(self, event: Event) -> bool:
+        settings = self._settings
+        kind = "notify_attention" if event.kind == ATTENTION else "notify_done"
+        return settings[event.app.key] and settings[kind]
 
     def _update_title(self):
         """Update the compact status label and native menu bar presentation."""
@@ -327,6 +368,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
                 if summary != last_summary:
                     last_summary = summary
                     info(f"Status changed: {summary}")
+                self._notify()
                 last_error = None
                 if refresh:
                     self._needs_refresh = True

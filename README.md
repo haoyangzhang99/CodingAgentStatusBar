@@ -65,10 +65,14 @@ agent's own desktop app instead. Without that either, the session is gray and ca
 - **Open when an agent starts** opens it when a session starts in any of the agents. It's on by
   default.
 - **Sessions** and **Show button**, for each agent. Turning off an agent's sessions also leaves them
-  out of the menu bar status. A Show button is on by default only while its app is installed; your
-  own choice always wins.
+  out of the menu bar status and notifications. A Show button is on by default only while its app is
+  installed; your own choice always wins.
 - **Refresh button** shows or hides **Refresh** in the dropdown.
-
+- **Notifications**, off by default: one switch for approvals and questions, one for finished
+  sessions. Each request or finished turn is announced once, with the app's name and the project
+  folder, never your prompts or any message. Clicking one does the same as clicking the session.
+  macOS asks for your permission the first time; if you say no, Settings tells you where to change
+  that.
 
 ## Requirements
 
@@ -263,9 +267,10 @@ Technical details are in [`integrations/README.md`](integrations/README.md).
 ## Privacy
 
 - **Stays on your Mac.** The app makes no network requests.
-- **Written by the plugin:** session IDs, titles, project folder paths, and status flags.
-  **Written by the Codex, Claude Code, Cursor and Antigravity hooks:** session IDs, project folder paths, the app's
-  process ID, and status flags. Files are readable only by your user account.
+- **Written by the plugin:** session IDs, titles, project folder paths, OpenCode's process ID, status
+  flags, and when they changed. **Written by the Codex, Claude Code, Cursor and Antigravity hooks:**
+  session IDs, project folder paths, the app's process ID, status flags, and when they changed.
+  Files are readable only by your user account.
 - **Not written:** prompts, messages, tool names, inputs or output, API keys, OpenCode's
   server password, or the email address and transcript path Cursor passes to its hooks, or the
   prompt, model and transcript path Antigravity passes to its hooks.
@@ -295,6 +300,7 @@ Technical details are in [`integrations/README.md`](integrations/README.md).
 - Clicking a session can't choose a window or tab, only the app. A terminal that keeps sessions alive
   in a background process of its own counts as no app once that process no longer belongs to it, for
   example after you restart the terminal.
+- Since Cursor and Antigravity don't report every wait, notifications can't either.
 - On a crowded menu bar, macOS may hide the item behind the notch. Hold Command and drag it
   further right.
 - The app links against the Python that `install.sh` set up. If you delete uv's Python

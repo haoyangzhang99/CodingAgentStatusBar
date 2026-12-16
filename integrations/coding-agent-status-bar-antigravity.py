@@ -6,7 +6,7 @@ with the event's JSON on stdin:
     python coding-agent-status-bar-antigravity.py <start|turn|ask|answered|stop>
 
 Each Antigravity conversation gets one status file in ~/.config/coding-agent-status-bar/antigravity/
-holding only its status, project folder, the Antigravity process's ID and a timestamp: never
+holding only its status, project folder, the Antigravity process's ID and timestamps: never
 prompts, messages, tool names, tool arguments or output. Antigravity reads every hook's answer;
 this one always exits 0 and prints `{}`, which changes nothing, except that it lets the question
 tool run (it needs no approval), so Antigravity behaves as before.
@@ -113,8 +113,11 @@ def read_status(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def write_status(path: Path, payload: dict, pid: int, status: str, question: bool) -> None:
-    """Write atomically, readable only by you."""
+def write_status(
+    path: Path, payload: dict, pid: int, status: str, question: bool, asked: int | None = None
+) -> None:
+    """Write atomically, readable only by you. `asked` is when a pending question was asked."""
+    now = int(time.time() * 1000)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path.parent, 0o700)
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -124,11 +127,12 @@ def write_status(path: Path, payload: dict, pid: int, status: str, question: boo
             json.dump({
                 "version": 1,
                 "pid": pid,
-                "updated": int(time.time() * 1000),
+                "updated": now,
                 "directory": project_folder(payload),
                 "status": status,
                 "permission": False,
                 "question": question,
+                **({"asked": now if asked is None else asked} if question else {}),
             }, file)
         os.replace(temporary, path)
     finally:
@@ -178,9 +182,11 @@ def handle(event: str, payload: dict) -> None:
         return
     tool = payload.get("toolCall")
     asks = isinstance(tool, dict) and tool.get("name") == QUESTION_TOOL
-    question = read_status(path).get("question") is True
     if event == "turn":
-        write_status(path, payload, pid, "busy", question)
+        previous = read_status(path)
+        asked = previous.get("asked")
+        write_status(path, payload, pid, "busy", previous.get("question") is True,
+                     asked if type(asked) is int else None)
     elif event == "ask" and asks:
         write_status(path, payload, pid, "busy", True)
     elif event == "answered" and asks:

@@ -58,12 +58,16 @@ def read_hook_state(app: App) -> HookState:
             status, permission = data["status"], data["permission"]
             # Codex and Cursor can't report questions, so their files have no "question".
             question = data.get("question", False)
+            # Without it, as for Codex, the request itself was the last thing written.
+            asked = data.get("asked", updated)
             if (
                 data["version"] != 1
                 or type(pid) is not int
                 or pid <= 0
                 or type(updated) not in (int, float)
                 or not math.isfinite(updated)
+                or type(asked) not in (int, float)
+                or not math.isfinite(asked)
                 or not isinstance(directory, str)
                 or status not in ("ready", "busy", "idle")
                 or type(permission) is not bool
@@ -95,6 +99,9 @@ def read_hook_state(app: App) -> HookState:
             ask_user_title=f"{name} needs your answer" if question else "",
             pid=pid,
             updated=updated,
+            asked=asked if permission or question else 0,
+            # Nothing rewrites the file after a turn ends, until the next one starts.
+            finished=updated if status == "idle" else 0,
             host=host.name if host else "",
         )))
     recent.sort(key=lambda item: item[0], reverse=True)

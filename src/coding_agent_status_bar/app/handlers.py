@@ -7,14 +7,17 @@ from typing import Any, Callable, Optional, Union
 import rumps
 
 from ..core import login_item
-from ..core.apps import App, own_app_path
+from ..core.apps import APPS_BY_KEY, App, own_app_path
 from ..core.models import Agent, Instance
 from ..core.processes import host_app
 from ..core.settings import (
     auto_launches, choose, current_settings, save_choices, set_auto_launch,
 )
+from ..ui.notifications import ALLOWED, DENIED, UNAVAILABLE, Notifier
 from ..ui.settings import SettingsWindow
 from ..utils.logger import info, error
+
+NOTIFICATIONS = ("notify_attention", "notify_done")
 
 
 class HandlersMixin:
@@ -26,9 +29,11 @@ class HandlersMixin:
     _installed: frozenset[str]
     _settings_window: Optional[Any]
     _state_lock: threading.Lock
+    _notifier: Notifier
     # Provided by MenuMixin and StatusBarApp; stubs here would override them.
     _build_menu: Callable[[], None]
     _update_title: Callable[[], None]
+    _sessions_by_app: Callable[[], dict[str, list[Agent]]]
 
     def _open(self, *arguments: str) -> bool:
         """Bring an app to the front, opening it if needed. Returns whether that worked."""
@@ -62,6 +67,18 @@ class HandlersMixin:
         if host is None or not self._open(host.path):
             self._show_app(app)
 
+    def _on_notification_click(self, event_id: str) -> None:
+        """Do what clicking the session's row does."""
+        key, _, session_id = event_id.partition(":")
+        app = APPS_BY_KEY.get(key)
+        if app is None:
+            return
+        session = next(
+            (s for s in self._sessions_by_app()[key] if s.id == session_id),
+            self._notified.get(event_id),
+        )
+        self._show_session(app, session)
+
     def _on_refresh(self, _):
         """Make the monitor loop read every app's status again now, then redraw."""
         info("Manual refresh requested")
@@ -72,6 +89,7 @@ class HandlersMixin:
         try:
             if self._settings_window is None:
                 self._settings_window = SettingsWindow(self._on_setting_changed)
+            self._notifier.check()
             self._update_settings_window()
             self._settings_window.show()
         except Exception as exc:
@@ -84,6 +102,7 @@ class HandlersMixin:
             return
         app_path = own_app_path()
         login = login_item.login_state(app_path) if app_path else login_item.OFF
+        permission = self._notifier.permission
         self._settings_window.update(
             {
                 **self._settings,
@@ -93,6 +112,8 @@ class HandlersMixin:
             installed=self._installed,
             login_available=app_path is not None,
             login_blocked=login == login_item.BLOCKED,
+            notifications_available=permission != UNAVAILABLE,
+            notifications_denied=permission == DENIED,
         )
 
     def _on_setting_changed(self, key: str, enabled: bool):
@@ -113,6 +134,8 @@ class HandlersMixin:
         except (OSError, subprocess.SubprocessError) as exc:
             error(f"Could not save the setting: {exc}")
             self._tell("Couldn’t save this setting", str(exc))
+        if key in NOTIFICATIONS and enabled and self._notifier.permission != ALLOWED:
+            self._notifier.ask()
         self._update_settings_window()
         self._build_menu()
         self._update_title()

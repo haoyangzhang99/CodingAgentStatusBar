@@ -14,6 +14,7 @@ HEADER_GAP = 6
 GROUP_GAP = 18
 ROW_HEIGHT = 46
 APP_ROW_HEIGHT = 34
+NOTE_HEIGHT = 34
 TEXT_HEIGHT = 17
 SMALL_TEXT_HEIGHT = 15
 # The agent list's two columns of switches, each this wide.
@@ -35,9 +36,17 @@ GENERAL = [
         "Starting a session in any of the agents below opens it."),
     Row("refresh", "Refresh button", "Checks every agent again right away."),
 ]
+NOTIFICATIONS = [
+    Row("notify_attention", "Approvals and questions", "When an agent starts waiting for you."),
+    Row("notify_done", "Done", "When an agent finishes working."),
+]
 
 INSTALLED_APP_ONLY = "Only in the installed app, not when run from source."
 LOGIN_BLOCKED = "Turned off in System Settings > General > Login Items."
+NOTIFICATION_NOTE = "Notifications name the app and the project folder, nothing else."
+NOTIFICATIONS_DENIED = (
+    "macOS is blocking these. Allow Coding Agent Status Bar in System Settings > Notifications."
+)
 
 
 def target_class() -> Any:
@@ -86,10 +95,11 @@ class SettingsWindow:
         self._small = AppKit.NSFont.systemFontOfSize_(AppKit.NSFont.smallSystemFontSize())
         self._bold = AppKit.NSFont.boldSystemFontOfSize_(AppKit.NSFont.systemFontSize())
 
-        groups = [ROW_HEIGHT * len(GENERAL), APP_ROW_HEIGHT * len(APPS)]
+        groups = [ROW_HEIGHT * len(GENERAL), APP_ROW_HEIGHT * len(APPS),
+                  ROW_HEIGHT * len(NOTIFICATIONS)]
         height = (
             2 * MARGIN + sum(groups) + len(groups) * (HEADER_HEIGHT + HEADER_GAP)
-            + (len(groups) - 1) * GROUP_GAP
+            + (len(groups) - 1) * GROUP_GAP + HEADER_GAP + NOTE_HEIGHT
         )
         self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             ((0, 0), (WINDOW_WIDTH, height)),
@@ -103,7 +113,17 @@ class SettingsWindow:
 
         y = height - MARGIN
         y = self._add_rows("General", GENERAL, y) - GROUP_GAP
-        self._add_apps(y)
+        y = self._add_apps(y) - GROUP_GAP
+        y = self._add_rows("Notifications", NOTIFICATIONS, y) - HEADER_GAP
+        self._note = AppKit.NSTextField.wrappingLabelWithString_(NOTIFICATION_NOTE)
+        self._note.setFont_(self._small)
+        self._note.setTextColor_(AppKit.NSColor.secondaryLabelColor())
+        self._note.setSelectable_(False)
+        self._note.setFrame_((
+            (MARGIN + PADDING, y - NOTE_HEIGHT),
+            (WINDOW_WIDTH - 2 * (MARGIN + PADDING), NOTE_HEIGHT),
+        ))
+        self._content.addSubview_(self._note)
 
     def _add_text(self, text: str, font: Any, color: Any, x: float, y: float, width: float,
                   height: float) -> Any:
@@ -203,7 +223,7 @@ class SettingsWindow:
             )
             self._add_switch(
                 app.key, f"{app.name} sessions",
-                f"{app.name} sessions in the menu bar and dropdown.",
+                f"{app.name} sessions in the menu bar, the dropdown and notifications.",
                 right - COLUMN_WIDTH, middle, centered=True,
             )
             self._add_switch(
@@ -219,6 +239,8 @@ class SettingsWindow:
         installed: Collection[str],
         login_available: bool = True,
         login_blocked: bool = False,
+        notifications_available: bool = True,
+        notifications_denied: bool = False,
     ) -> None:
         """Show the current settings, and why one can't work if that's so."""
         import AppKit
@@ -238,6 +260,13 @@ class SettingsWindow:
             INSTALLED_APP_ONLY if not login_available
             else LOGIN_BLOCKED if login_blocked
             else GENERAL[0].help
+        )
+        for row in NOTIFICATIONS:
+            self._switches[row.key].setEnabled_(notifications_available)
+        self._note.setStringValue_(
+            INSTALLED_APP_ONLY if not notifications_available
+            else NOTIFICATIONS_DENIED if notifications_denied
+            else NOTIFICATION_NOTE
         )
 
     def is_visible(self) -> bool:

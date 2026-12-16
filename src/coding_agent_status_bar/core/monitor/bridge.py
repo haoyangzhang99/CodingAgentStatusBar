@@ -15,6 +15,12 @@ MIN_AGE = -5_000
 MAX_AGE = 15_000
 
 
+def timestamp(value: object) -> float:
+    """A time the plugin may leave out, or 0 without a usable one."""
+    usable = type(value) in (int, float) and math.isfinite(value)  # type: ignore[arg-type]
+    return value if usable else 0  # type: ignore[return-value]
+
+
 def read_bridge_state() -> State:
     """Build the complete menu bar state from live bridge snapshots only."""
     instances = read_bridge_instances()
@@ -69,6 +75,8 @@ def read_bridge_instances() -> list[Instance]:
                     ask_user_title="OpenCode needs your answer" if session["question"] else "",
                     pid=pid,
                     updated=updated,
+                    asked=timestamp(session.get("asked")),
+                    finished=timestamp(session.get("finished")),
                     host=host_name,
                 ))
             # Negative PIDs identify bridge instances; they are not HTTP ports.
