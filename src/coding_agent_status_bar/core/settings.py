@@ -6,11 +6,12 @@ survive restarts; everything is on until you turn it off.
 
 import json
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from .models import HookState, State
+from .paths import config_dir
 
 
 @dataclass(frozen=True)
@@ -19,8 +20,6 @@ class Setting:
     group: str
     label: str
     help: str
-    # Another setting that must be on for this one to matter.
-    requires: Optional[str] = None
 
 
 SETTINGS: list[Setting] = [
@@ -31,30 +30,25 @@ SETTINGS: list[Setting] = [
     Setting("cursor", "Agents", "Cursor", "Cursor agent chats in the menu bar and dropdown."),
     Setting("antigravity", "Agents", "Antigravity",
             "Antigravity conversations in the menu bar and dropdown."),
-    Setting("codex_usage", "Usage", "Codex usage",
-            "Codex usage bars, and a reminder in the menu bar when usage is low.",
-            requires="codex"),
-    Setting("claude_usage", "Usage", "Claude Code usage",
-            "Claude usage bars, and a reminder in the menu bar when usage is low.",
-            requires="claude"),
     Setting("show_opencode", "Buttons", "Show OpenCode", "Brings the OpenCode app to the front."),
     Setting("show_codex", "Buttons", "Show Codex", "Brings the Codex app to the front."),
     Setting("show_claude", "Buttons", "Show Claude", "Brings the Claude app to the front."),
     Setting("show_cursor", "Buttons", "Show Cursor", "Brings the Cursor app to the front."),
     Setting("show_antigravity", "Buttons", "Show Antigravity",
             "Brings the Antigravity app to the front."),
-    Setting("refresh", "Buttons", "Refresh", "Redraws the dropdown."),
+    Setting("refresh", "Buttons", "Refresh", "Checks every app again right away."),
 ]
 
 DEFAULTS: dict[str, bool] = {setting.key: True for setting in SETTINGS}
 
 
 def settings_file() -> Path:
-    return Path.home() / ".config/coding-agent-status-bar/settings.json"
+    return config_dir() / "settings.json"
 
 
 def load_settings() -> dict[str, bool]:
-    """Saved settings, with defaults for anything missing or unreadable."""
+    """Saved settings, with defaults for anything missing or unreadable. Anything else in the
+    file, such as a setting from an older version, is ignored."""
     try:
         saved = json.loads(settings_file().read_text())
     except (OSError, ValueError):
@@ -68,11 +62,20 @@ def load_settings() -> dict[str, bool]:
 
 
 def save_settings(settings: dict[str, bool]) -> None:
+    """Write atomically, readable only by you."""
     path = settings_file()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(path.parent, 0o700)
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(settings, indent=2))
-    os.replace(temporary, path)
+    # One left by a crash would make opening it for a new file fail.
+    temporary.unlink(missing_ok=True)
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as file:
+            json.dump(settings, file, indent=2)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def visible_states(
@@ -87,22 +90,10 @@ def visible_states(
     Optional[HookState],
 ]:
     """The status without what's turned off in Settings, as if those apps weren't running."""
-
-    def visible_hooks(hooks: Optional[HookState], app: str) -> Optional[HookState]:
-        if not settings[app]:
-            return None
-        usage_key = f"{app}_usage"
-        if (
-            hooks is not None and hooks.usage is not None
-            and usage_key in settings and not settings[usage_key]
-        ):
-            return replace(hooks, usage=None)
-        return hooks
-
     return (
         state if settings["opencode"] else None,
-        visible_hooks(codex, "codex"),
-        visible_hooks(claude, "claude"),
-        visible_hooks(cursor, "cursor"),
-        visible_hooks(antigravity, "antigravity"),
+        codex if settings["codex"] else None,
+        claude if settings["claude"] else None,
+        cursor if settings["cursor"] else None,
+        antigravity if settings["antigravity"] else None,
     )

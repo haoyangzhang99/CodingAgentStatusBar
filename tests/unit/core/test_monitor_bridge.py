@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -10,7 +11,7 @@ from coding_agent_status_bar.core.monitor import bridge
 
 @pytest.fixture
 def snapshot(tmp_path, monkeypatch):
-    monkeypatch.setattr(bridge.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     path = tmp_path / ".config/coding-agent-status-bar/bridge/status.json"
     path.parent.mkdir(parents=True)
     data = {
@@ -50,6 +51,47 @@ def test_invalid_or_stale_snapshot_is_ignored(snapshot, change):
     data.update(change)
     path.write_text(json.dumps(data))
     assert bridge.read_bridge_instances() == []
+
+
+@pytest.mark.parametrize("age,live", [
+    (-6_000, False), (-4_000, True), (0, True), (14_000, True), (16_000, False),
+])
+def test_snapshot_age_allows_for_a_small_clock_change(snapshot, monkeypatch, age, live):
+    path, data = snapshot
+    monkeypatch.setattr(bridge.time, "time", lambda: 2_000_000)
+    data["updated"] = 2_000_000_000 - age
+    path.write_text(json.dumps(data))
+    assert bool(bridge.read_bridge_instances()) is live
+
+
+@pytest.mark.parametrize("updated", [float("nan"), float("inf"), float("-inf"), "1", True, None])
+def test_snapshot_time_must_be_a_finite_number(snapshot, monkeypatch, updated):
+    path, data = snapshot
+    monkeypatch.setattr(bridge.time, "time", lambda: 0.001)
+    data["updated"] = updated
+    path.write_text(json.dumps(data))
+    assert bridge.read_bridge_instances() == []
+
+
+@pytest.mark.parametrize("directory,name", [
+    ("/work/project/", "project"), ("/work/project//", "project"), ("/", "global"), ("", "global"),
+])
+def test_folder_name_ignores_trailing_slashes(snapshot, directory, name):
+    path, data = snapshot
+    data["sessions"][0]["directory"] = directory
+    path.write_text(json.dumps(data))
+    [agent] = bridge.read_bridge_instances()[0].agents
+    assert (agent.dir, agent.full_dir) == (name, directory)
+
+
+def test_snapshots_are_read_from_xdg_config_home(snapshot, tmp_path, monkeypatch):
+    path, _ = snapshot
+    moved = tmp_path / "xdg/coding-agent-status-bar/bridge/status.json"
+    moved.parent.mkdir(parents=True)
+    path.rename(moved)
+    assert bridge.read_bridge_instances() == []
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert len(bridge.read_bridge_instances()) == 1
 
 
 def test_dead_process_is_ignored(snapshot, monkeypatch):

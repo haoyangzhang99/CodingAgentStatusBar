@@ -7,11 +7,12 @@ import os
 import stat
 import subprocess
 import sys
-import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+
+from tests.unit.integrations.xdg import check_xdg_config_home
 
 SCRIPT = Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-claude.py"
 PAYLOAD = {
@@ -185,81 +186,22 @@ def test_launch_opens_app_in_background_unless_turned_off(home, monkeypatch):
     assert popen.call_args.kwargs["start_new_session"] is True
 
 
-LATER = time.time() + 3600
+class TestOldStatusLine:
+    """Earlier versions set this script as Claude Code's status line, to learn usage. Until you
+    reinstall, Claude Code keeps running it."""
 
-
-def window(used, resets=LATER):
-    return {"used_percentage": used, "resets_at": resets}
-
-
-class TestStatusLine:
-    """`statusline`, run by Claude Code with session data that includes usage."""
-
-    def show(self, home, rate_limits=None):
-        payload = {**PAYLOAD, "model": {"display_name": "Opus"}, "transcript_path": "/secret"}
-        if rate_limits is not None:
-            payload["rate_limits"] = rate_limits
-        result = run(home, "statusline", payload=payload)
-        assert result.returncode == 0 and result.stderr == ""
-        return result.stdout.strip()
-
-    def saved(self, home):
-        path = home / ".config/coding-agent-status-bar/claude-usage.json"
-        return json.loads(path.read_text()) if path.exists() else None
-
-    def test_saves_only_usage_and_shows_it(self, home):
-        line = self.show(home, {
-            "five_hour": {**window(23.5), "extra": 1}, "seven_day": window(41.2, LATER + 86400),
-        })
-        assert line == "5h 76% left · week 58% left"
-        data = self.saved(home)
-        assert set(data) == {"version", "updated", "limits"}
-        assert data["limits"] == {"five_hour": window(23.5), "seven_day": window(41.2, LATER + 86400)}
-        assert abs(data["updated"] / 1000 - time.time()) < 30
-        path = home / ".config/coding-agent-status-bar/claude-usage.json"
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
-        assert "secret" not in path.read_text()
-
-    def test_without_usage_shows_the_saved_numbers(self, home):
-        # Claude Code sends usage only after a session's first reply.
-        self.show(home, {"five_hour": window(10)})
-        before = self.saved(home)
-        assert self.show(home) == "5h 90% left"
-        assert self.saved(home) == before
-
-    def test_older_numbers_from_an_idle_session_are_ignored(self, home):
-        self.show(home, {"five_hour": window(50)})
-        before = self.saved(home)
-        assert self.show(home, {"five_hour": window(30)}) == "5h 50% left"
-        assert self.saved(home) == before
-
-    def test_a_new_window_replaces_the_old_one(self, home):
-        self.show(home, {"five_hour": window(90)})
-        self.show(home, {"five_hour": window(5, LATER + 18000)})
-        assert self.saved(home)["limits"]["five_hour"] == window(5, LATER + 18000)
-        # A session still holding the previous window doesn't bring it back.
-        self.show(home, {"five_hour": window(90)})
-        assert self.saved(home)["limits"]["five_hour"] == window(5, LATER + 18000)
-
-    def test_ended_windows_are_dropped(self, home):
-        path = home / ".config/coding-agent-status-bar/claude-usage.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"version": 1, "updated": 0, "limits": {
-            "five_hour": window(99, time.time() - 10)}}))
-        assert self.show(home, {"seven_day": window(40)}) == "week 60% left"
-        assert set(self.saved(home)["limits"]) == {"seven_day"}
-
-    @pytest.mark.parametrize("rate_limits", [None, {}, {"five_hour": window("10")}, []])
-    def test_nothing_to_show(self, home, rate_limits):
-        assert self.show(home, rate_limits) == ""
-        assert self.saved(home) is None
-
-    def test_bad_input_prints_nothing(self, home):
+    @pytest.mark.parametrize("stdin", [
+        json.dumps({**PAYLOAD, "rate_limits": {"five_hour": {"used_percentage": 5, "resets_at": 9e9}}}),
+        "{", "", "[]",
+    ])
+    def test_prints_and_writes_nothing(self, home, stdin):
+        before = sorted(home.rglob("*"))
         result = subprocess.run(
-            [sys.executable, "-I", "-S", str(SCRIPT), "statusline"], input="{",
+            [sys.executable, "-I", "-S", str(SCRIPT), "statusline"], input=stdin,
             capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30,
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+        assert sorted(home.rglob("*")) == before
 
 
 class TestInstall:
@@ -297,9 +239,7 @@ class TestInstall:
         assert "idle_prompt" in hooks["Notification"][0]["matcher"]
         assert "matcher" not in hooks["Stop"][0]
         assert hooks["StopFailure"][0]["hooks"][0]["command"].endswith(" stop || true")
-        assert settings["statusLine"]["type"] == "command"
-        assert settings["statusLine"]["command"].endswith(f"-I -S {SCRIPT} statusline || true")
-        assert "Claude usage appears" in result.stdout
+        assert "statusLine" not in settings and "status line" not in result.stdout
         assert stat.S_IMODE((home / ".claude/settings.json").stat().st_mode) == 0o600
         backup = home / ".claude/settings.json.bak-coding-agent-status-bar"
         assert json.loads(backup.read_text()) == self.EXISTING
@@ -371,19 +311,86 @@ class TestInstall:
         assert result.returncode == 0 and "Claude Code not found" in result.stdout
         assert not (tmp_path / ".claude").exists()
 
-    def test_keeps_your_own_status_line(self, home):
-        mine = {"type": "command", "command": "~/.claude/my-status-line.sh"}
-        self.write(home, {"statusLine": mine})
-        result = run(home, "install")
-        assert result.returncode == 0 and "already have a Claude Code status line" in result.stdout
-        assert self.read(home)["statusLine"] == mine
-        run(home, "uninstall")
-        assert self.read(home) == {"statusLine": mine}
+    # As each version wrote it: now, before the "|| true" guard, and under the app's old name.
+    OUR_STATUS_LINES = [
+        f"{sys.executable} -I -S {SCRIPT} statusline || true",
+        "'/My Repo/.venv/bin/python' -I -S '/My Repo/integrations/coding-agent-status-bar-claude.py' statusline || true",
+        "/old/.venv/bin/python -I -S /old/coding-agent-status-bar-claude.py statusline",
+        "python /old/opencode-status-bar-claude.py statusline",
+    ]
+    # Yours, even if it mentions or runs our script.
+    OTHER_STATUS_LINES = [
+        {"type": "command", "command": "~/.claude/my-status-line.sh", "padding": 0},
+        {"type": "command", "command": "~/mine.sh; python -I -S /x/coding-agent-status-bar-claude.py statusline || true"},
+        {"type": "command", "command": "~/mine.sh --after /x/coding-agent-status-bar-claude.py statusline"},
+        {"type": "command", "command": "python /x/coding-agent-status-bar-claude.py statusline | ~/mine.sh"},
+        {"type": "command", "command": "echo 'unclosed coding-agent-status-bar-claude.py statusline"},
+        {"type": "command"},
+        "coding-agent-status-bar-claude.py statusline",
+        None,
+    ]
 
-    def test_replaces_a_status_line_from_the_previous_name(self, home):
-        old = {"type": "command", "command": "python /old/opencode-status-bar-claude.py statusline"}
-        self.write(home, {"statusLine": old})
+    @pytest.mark.parametrize("line", OUR_STATUS_LINES)
+    @pytest.mark.parametrize("command", ["install", "uninstall"])
+    def test_removes_the_status_line_it_once_added(self, home, command, line):
+        self.write(home, {"theme": "dark", "statusLine": {"type": "command", "command": line}})
+        result = run(home, command)
+        assert result.returncode == 0 and "Removed the old usage status line" in result.stdout
+        settings = self.read(home)
+        assert "statusLine" not in settings and settings["theme"] == "dark"
+        assert ("hooks" in settings) is (command == "install")
+
+    @pytest.mark.parametrize("line", OTHER_STATUS_LINES)
+    def test_never_touches_another_status_line(self, home, line):
+        self.write(home, {"statusLine": line})
+        for command in ("install", "uninstall"):
+            result = run(home, command)
+            assert result.returncode == 0 and "status line" not in result.stdout
+            assert self.read(home)["statusLine"] == line
+        assert self.read(home) == {"statusLine": line}
+
+    @pytest.mark.parametrize("command", ["install", "uninstall"])
+    @pytest.mark.parametrize("content", [None, "{", "{}"])
+    def test_removes_old_usage_files(self, home, command, content):
+        if content is not None:
+            (home / ".claude/settings.json").write_text(content)
+        folder = home / ".config/coding-agent-status-bar"
+        for name in ("claude-usage.json", "dismissed-reminders.json", "settings.json"):
+            (folder / name).write_text("{}")
+        run(home, command)
+        assert {path.name for path in folder.iterdir()} == {"no-autolaunch", "settings.json"}
+
+
+class TestConfigFolders:
+    """CLAUDE_CONFIG_DIR moves Claude Code's settings, and XDG_CONFIG_HOME the status files."""
+
+    OLD_LINE = {"type": "command", "command": f"python -I -S {SCRIPT} statusline || true"}
+
+    def test_hooks_go_to_claude_config_dir(self, home):
+        work = home / "work-claude"
+        work.mkdir()
+        env = {"CLAUDE_CONFIG_DIR": str(work)}
+        # Before, the app always used ~/.claude, whatever CLAUDE_CONFIG_DIR was.
+        default = home / ".claude/settings.json"
+        default.write_text(json.dumps({"theme": "dark", "statusLine": self.OLD_LINE}))
+        assert run(home, "install", env=env).returncode == 0
+        assert len(json.loads((work / "settings.json").read_text())["hooks"]) == 10
+        assert json.loads(default.read_text()) == {"theme": "dark"}
+
+    def test_uninstall_also_cleans_the_default_folder(self, home):
+        work = home / "work-claude"
+        work.mkdir()
         run(home, "install")
-        assert self.read(home)["statusLine"]["command"].endswith(f"{SCRIPT} statusline || true")
-        run(home, "uninstall")
-        assert self.read(home) == {}
+        run(home, "install", env={"CLAUDE_CONFIG_DIR": str(work)})
+        assert run(home, "uninstall", env={"CLAUDE_CONFIG_DIR": str(work)}).returncode == 0
+        for folder in (work, home / ".claude"):
+            assert json.loads((folder / "settings.json").read_text()) == {}
+
+    def test_missing_claude_config_dir_is_skipped(self, home):
+        result = run(home, "install", env={"CLAUDE_CONFIG_DIR": str(home / "missing")})
+        assert result.returncode == 0 and "Claude Code not found" in result.stdout
+        assert not (home / "missing").exists() and not (home / ".claude/settings.json").exists()
+
+
+def test_hooks_and_status_files_follow_xdg_config_home(home):
+    check_xdg_config_home(home, run, "claude", "prompt", PAYLOAD, home / ".claude/settings.json")

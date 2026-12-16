@@ -110,7 +110,7 @@ class SettingsWindow:
                 self._switches[setting.key] = switch
 
     def update(self, settings: dict[str, bool]) -> None:
-        """Show the current settings; a switch whose app is turned off is grayed out."""
+        """Show the current settings."""
         import AppKit
 
         for setting in SETTINGS:
@@ -119,7 +119,6 @@ class SettingsWindow:
                 AppKit.NSControlStateValueOn if settings[setting.key]
                 else AppKit.NSControlStateValueOff
             )
-            switch.setEnabled_(setting.requires is None or settings[setting.requires])
 
     def show(self, settings: dict[str, bool]) -> None:
         import AppKit

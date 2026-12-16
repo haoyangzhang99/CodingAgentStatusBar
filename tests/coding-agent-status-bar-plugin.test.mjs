@@ -19,6 +19,7 @@ if (!process.env.MONITOR_PLUGIN_TEST_CHILD) {
       await writeFile(join(home, ".config", "coding-agent-status-bar", "no-autolaunch"), "");
       const env = { ...process.env, HOME: home, MONITOR_PLUGIN_TEST_CHILD: "1" };
       delete env.NODE_TEST_CONTEXT;
+      delete env.XDG_CONFIG_HOME;
       const child = spawn(process.execPath, ["--test", fileURLToPath(import.meta.url)], {
         env,
         stdio: ["ignore", "pipe", "pipe"],
@@ -204,6 +205,79 @@ if (!process.env.MONITOR_PLUGIN_TEST_CHILD) {
     await send(t, stream, event("session.execution.started", { sessionID: "s" }));
     assert.deepEqual(state.lookups, ["s"]);
     assert.equal((await snapshot()).sessions[0].title, "Looked up");
+  });
+
+  test("a new session isn't listed until it does something", async (t) => {
+    const { stream, state } = await setup(t, directory, { s: { title: "Later" } });
+    await send(t, stream, created("s", { title: "New" }),
+      event("session.renamed", { sessionID: "s", title: "Renamed" }),
+      event("session.status", { sessionID: "s", status: { type: "idle" } }),
+      event("session.idle", { sessionID: "s" }));
+    assert.deepEqual((await snapshot()).sessions, []);
+    await send(t, stream, event("session.execution.started", { sessionID: "s" }));
+    assert.deepEqual((await snapshot()).sessions.map((s) => [s.title, s.status]), [["Renamed", "busy"]]);
+    // Being created again, such as after a reconnect, doesn't hide it.
+    await send(t, stream, created("s", { title: "Again" }));
+    assert.deepEqual((await snapshot()).sessions.map((s) => [s.title, s.status]), [["Again", "busy"]]);
+    await send(t, stream, event("session.execution.succeeded", { sessionID: "s" }));
+    assert.equal((await snapshot()).sessions[0].status, "idle");
+    assert.deepEqual(state.lookups, []);
+  });
+
+  test("a new session that needs you is listed, with a status the app accepts", async (t) => {
+    const { stream } = await setup(t);
+    await send(t, stream, created("s"), event("permission.asked", { id: "p", sessionID: "s", action: "x", resources: [] }));
+    const [session] = (await snapshot()).sessions;
+    assert.deepEqual([session.status, session.permission], ["idle", true]);
+  });
+
+  test("forgets an unused new session after a minute", async (t) => {
+    const { stream, state } = await setup(t, directory, { s: { title: "Looked up" } });
+    await send(t, stream, created("s"));
+    await advance(t, 61_000);
+    await send(t, stream, event("session.execution.started", { sessionID: "s" }));
+    assert.deepEqual(state.lookups, ["s"]);
+    assert.equal((await snapshot()).sessions[0].title, "Looked up");
+  });
+
+  test("remembers only so many sessions from elsewhere", async (t) => {
+    const { stream, state, ctx } = await setup(t, directory, { mine: { title: "Mine" } });
+    const get = ctx.session.get;
+    ctx.session.get = async (input) => {
+      const info = await get(input).catch(() => undefined);
+      return info ?? { id: input.sessionID, location: { directory: "/other" } };
+    };
+    const started = (id) => event("session.execution.started", { sessionID: id }, null);
+    await send(t, stream, started("mine"), started("first"), started("first"));
+    assert.deepEqual(state.lookups, ["mine", "first"]);
+    await send(t, stream, ...Array.from({ length: 1_100 }, (_, i) =>
+      i % 2 ? started(`other-${i}`) : event("session.deleted", { sessionID: `deleted-${i}` })));
+    state.lookups.length = 0;
+    // The oldest was dropped, so it's looked up again; recent ones and our own were kept.
+    await send(t, stream, started("first"), started("other-1099"), started("mine"));
+    assert.deepEqual(state.lookups, ["first"]);
+    assert.deepEqual((await snapshot()).sessions.map((s) => s.id), ["mine"]);
+  });
+
+  test("a deleted session doesn't come back with a late event", async (t) => {
+    const { stream } = await setup(t);
+    await send(t, stream, created("s"), event("session.execution.started", { sessionID: "s" }),
+      event("session.deleted", { sessionID: "s" }), event("session.idle", { sessionID: "s" }));
+    assert.deepEqual((await snapshot()).sessions, []);
+  });
+
+  test("writes its snapshots to XDG_CONFIG_HOME, ignoring a relative path", async (t) => {
+    const xdg = join(homedir(), "xdg");
+    t.after(() => { delete process.env.XDG_CONFIG_HOME; });
+    for (const [value, folder] of [[xdg, join(xdg, "coding-agent-status-bar", "bridge")], ["relative", parent]]) {
+      process.env.XDG_CONFIG_HOME = value;
+      const stream = events();
+      const dispose = await plugin.setup({ location: { directory }, event: { subscribe: stream.subscribe }, session: {} });
+      const path = join(folder, filename().split("/").at(-1));
+      await until(async () => !(await absent(path)));
+      await dispose();
+      assert.ok(await absent(path));
+    }
   });
 
   test("pending requests keep a session listed however long they wait", async (t) => {

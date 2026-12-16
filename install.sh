@@ -10,10 +10,16 @@ BUNDLE_ID="io.github.haoyangzhang99.CodingAgentStatusBar"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 APP_DIR="$HOME/Applications"
 APP="$APP_DIR/$APP_NAME.app"
-PLUGIN_DIR="$HOME/.config/opencode/plugins"
+# The same rule as the app, plugin and hook scripts: $XDG_CONFIG_HOME if it's an absolute path.
+DEFAULT_CONFIG_HOME="$HOME/.config"
+case "${XDG_CONFIG_HOME:-}" in
+    /*) CONFIG_HOME="${XDG_CONFIG_HOME%/}" ;;
+    *) CONFIG_HOME="$DEFAULT_CONFIG_HOME" ;;
+esac
+PLUGIN_DIR="$CONFIG_HOME/opencode/plugins"
 PLUGIN="$PLUGIN_DIR/coding-agent-status-bar.js"
 MARKER="Installed by Coding Agent Status Bar"
-CONFIG_DIR="$HOME/.config/coding-agent-status-bar"
+CONFIG_DIR="$CONFIG_HOME/coding-agent-status-bar"
 PYTHON_VERSION="${CASB_PYTHON:-3.12}"
 LAUNCH=1
 
@@ -25,7 +31,8 @@ Builds "$APP_NAME.app" into ~/Applications, installs the OpenCode plugin
 into ~/.config/opencode/plugins, and adds Codex hooks to ~/.codex/hooks.json,
 Claude Code hooks to ~/.claude/settings.json, Cursor hooks to
 ~/.cursor/hooks.json and Antigravity hooks to ~/.gemini/config/hooks.json
-if those apps are installed.
+if those apps are installed. Uses XDG_CONFIG_HOME, CODEX_HOME and
+CLAUDE_CONFIG_DIR instead of ~/.config, ~/.codex and ~/.claude if you set them.
 Requires macOS, uv, and Xcode Command Line Tools.
 
   --no-launch   Install without starting the app afterwards.
@@ -70,6 +77,9 @@ xcode-select -p >/dev/null 2>&1 ||
 case "$REPO" in
     *\"*|*\\*) fail "Move this folder to a path without quotes or backslashes: $REPO" ;;
 esac
+case "$CONFIG_HOME" in
+    *\"*|*\\*) fail "XDG_CONFIG_HOME can't contain quotes or backslashes: $CONFIG_HOME" ;;
+esac
 if [ ! -d "/Applications/OpenCode.app" ] && [ ! -d "$HOME/Applications/OpenCode.app" ]; then
     warn "The OpenCode desktop app was not found. The status bar needs OpenCode running with the plugin loaded."
 fi
@@ -92,9 +102,14 @@ trap 'rm -rf "$BUILD"' EXIT
 STAGE="$BUILD/$APP_NAME.app"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp "$REPO/assets/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
+# The Dock and Finder start the app without your shell's variables, so build the folder in.
+CONFIG_FLAG=()
+if [ "$CONFIG_HOME" != "$DEFAULT_CONFIG_HOME" ]; then
+    CONFIG_FLAG=(-DSTATUS_BAR_CONFIG_HOME="\"$CONFIG_HOME\"")
+fi
 clang -O2 "$REPO/integrations/launcher.m" -o "$STAGE/Contents/MacOS/$EXEC_NAME" \
     -framework Foundation -I"$INCLUDE" -L"$LIBDIR" -Wl,-rpath,"$LIBDIR" -lpython"$PYVER" \
-    -DPYTHON_EXECUTABLE="\"$PY\""
+    -DPYTHON_EXECUTABLE="\"$PY\"" ${CONFIG_FLAG[@]+"${CONFIG_FLAG[@]}"}
 cat >"$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -137,8 +152,8 @@ echo "Installed $APP"
 # This app was called OpenCode Status Bar before. Remove that install; the hook scripts
 # replace its Codex and Claude Code hooks below.
 LEGACY_APP="$APP_DIR/OpenCode Status Bar.app"
-LEGACY_PLUGIN="$PLUGIN_DIR/opencode-status-bar.js"
-LEGACY_CONFIG="$HOME/.config/opencode-status-bar"
+LEGACY_PLUGIN="$DEFAULT_CONFIG_HOME/opencode/plugins/opencode-status-bar.js"
+LEGACY_CONFIG="$DEFAULT_CONFIG_HOME/opencode-status-bar"
 if [ -d "$LEGACY_APP" ] || [ -e "$LEGACY_PLUGIN" ] || [ -d "$LEGACY_CONFIG" ]; then
     step "Removing OpenCode Status Bar, this app's previous name"
     stop_installed_app "$LEGACY_APP" OpenCodeStatusBar
@@ -152,6 +167,23 @@ if [ -d "$LEGACY_APP" ] || [ -e "$LEGACY_PLUGIN" ] || [ -d "$LEGACY_CONFIG" ]; t
     fi
     rm -rf "$LEGACY_CONFIG"
     echo "Removed the old app, plugin, and status files. Old logs stay in ~/Library/Logs/OpenCodeStatusBar."
+fi
+
+# Before XDG_CONFIG_HOME was read, everything went to ~/.config. Keep your choices from there.
+OLD_CONFIG_DIR="$DEFAULT_CONFIG_HOME/coding-agent-status-bar"
+if [ "$CONFIG_HOME" != "$DEFAULT_CONFIG_HOME" ] && [ -d "$OLD_CONFIG_DIR" ]; then
+    step "Moving your settings to $CONFIG_DIR"
+    mkdir -p "$CONFIG_DIR"
+    chmod 700 "$CONFIG_DIR"
+    for name in settings.json no-autolaunch; do
+        if [ -e "$OLD_CONFIG_DIR/$name" ] && [ ! -e "$CONFIG_DIR/$name" ]; then
+            mv "$OLD_CONFIG_DIR/$name" "$CONFIG_DIR/$name"
+        fi
+    done
+    OLD_PLUGIN="$DEFAULT_CONFIG_HOME/opencode/plugins/coding-agent-status-bar.js"
+    if [ -e "$OLD_PLUGIN" ] && grep -q "$MARKER" "$OLD_PLUGIN"; then
+        rm -f "$OLD_PLUGIN"
+    fi
 fi
 
 step "Installing the OpenCode plugin"
@@ -199,8 +231,7 @@ Done. Next steps:
   For Codex: start a new Codex session, run /hooks and trust the
   Coding Agent Status Bar hooks. Codex skips them until you do.
 
-  For Claude Code: nothing to do. New sessions report their status, and
-  Claude usage appears after your next reply in Claude Code in a terminal.
+  For Claude Code: nothing to do. New sessions report their status.
 
   For Cursor: nothing to do. Cursor reloads its hooks on its own, and each
   agent chat reports its status from its next message.

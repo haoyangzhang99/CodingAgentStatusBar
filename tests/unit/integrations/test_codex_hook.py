@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.unit.integrations.xdg import check_xdg_config_home
+
 SCRIPT = Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-codex.py"
 PAYLOAD = {
     "session_id": "01a1-session", "cwd": "/work/project", "hook_event_name": "UserPromptSubmit",
@@ -18,14 +20,15 @@ PAYLOAD = {
 }
 
 
-def run(home, *args, payload=None, shell=False):
+def run(home, *args, payload=None, shell=False, env=None):
     command = [sys.executable, "-I", "-S", str(SCRIPT), *args]
     if shell:
         # "; true" stops the shell from exec'ing the script, as some shells do.
         command = ["/bin/sh", "-c", " ".join(f"'{part}'" for part in command) + "; true"]
     return subprocess.run(
         command, input="" if payload is None else json.dumps(payload),
-        capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30,
+        capture_output=True, text=True,
+        env={**os.environ, **(env or {}), "HOME": str(home)}, timeout=30,
     )
 
 
@@ -236,3 +239,36 @@ class TestInstall:
         result = run(tmp_path, "install")
         assert result.returncode == 0 and "Codex not found" in result.stdout
         assert not (tmp_path / ".codex").exists()
+
+    @pytest.mark.parametrize("mode", [0o600, 0o640])
+    def test_keeps_the_file_mode(self, home, mode):
+        path = home / ".codex/hooks.json"
+        self.write(home, self.EXISTING)
+        path.chmod(mode)
+        for command in ("install", "uninstall"):
+            run(home, command)
+            assert stat.S_IMODE(path.stat().st_mode) == mode
+        backup = home / ".codex/hooks.json.bak-coding-agent-status-bar"
+        assert stat.S_IMODE(backup.stat().st_mode) == mode
+
+    def test_hooks_go_to_codex_home(self, home):
+        work = home / "work-codex"
+        work.mkdir()
+        assert run(home, "install", env={"CODEX_HOME": str(work)}).returncode == 0
+        assert len(json.loads((work / "hooks.json").read_text())["hooks"]) == 8
+        assert not (home / ".codex/hooks.json").exists()
+
+        # Before, the app always used ~/.codex, so uninstalling cleans both.
+        run(home, "install")
+        assert run(home, "uninstall", env={"CODEX_HOME": str(work)}).returncode == 0
+        for folder in (work, home / ".codex"):
+            assert json.loads((folder / "hooks.json").read_text()) == {"hooks": {}}
+
+    def test_missing_codex_home_is_skipped(self, home):
+        result = run(home, "install", env={"CODEX_HOME": str(home / "missing")})
+        assert result.returncode == 0 and "Codex not found" in result.stdout
+        assert not (home / "missing").exists()
+
+
+def test_hooks_and_status_files_follow_xdg_config_home(home):
+    check_xdg_config_home(home, run, "codex", "prompt", PAYLOAD, home / ".codex/hooks.json")

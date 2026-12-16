@@ -24,6 +24,8 @@ def _patch(r: dict) -> None:
 
 
 def setup_logging() -> None:
+    """Start writing the log file. The app calls this when it starts; importing this module
+    doesn't, so tests and tools leave no logs behind."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     dbg = os.getenv("STATUS_BAR_DEBUG", "").lower() in ("1", "true")
     lvl = os.getenv("STATUS_BAR_LOG_LEVEL", "DEBUG" if dbg else "INFO").upper()
@@ -40,18 +42,6 @@ def setup_logging() -> None:
         compression="gz",
         diagnose=False,
     )
-    logger.add(
-        LOG_DIR / "coding-agent-status-bar.json",
-        level=lvl,
-        rotation="20 MB",
-        retention=3,
-        compression="gz",
-        serialize=True,
-        diagnose=False,
-    )
-
-
-setup_logging()
 
 
 @contextmanager

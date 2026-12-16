@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.unit.integrations.xdg import check_xdg_config_home
+
 SCRIPT = Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-cursor.py"
 # What Cursor sends (3.25), with the private fields a status file must never hold.
 PAYLOAD = {
@@ -23,14 +25,15 @@ PAYLOAD = {
 }
 
 
-def run(home, *args, payload=None, shell=False):
+def run(home, *args, payload=None, shell=False, env=None):
     command = [sys.executable, "-I", "-S", str(SCRIPT), *args]
     if shell:
         # "; true" stops the shell from exec'ing the script, as some shells do.
         command = ["/bin/sh", "-c", " ".join(f"'{part}'" for part in command) + "; true"]
     return subprocess.run(
         command, input="" if payload is None else json.dumps(payload),
-        capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30,
+        capture_output=True, text=True,
+        env={**os.environ, **(env or {}), "HOME": str(home)}, timeout=30,
     )
 
 
@@ -251,3 +254,7 @@ class TestInstall:
         result = run(tmp_path, "install")
         assert result.returncode == 0 and "Cursor not found" in result.stdout
         assert not (tmp_path / ".cursor").exists()
+
+
+def test_hooks_and_status_files_follow_xdg_config_home(home):
+    check_xdg_config_home(home, run, "cursor", "prompt", PAYLOAD, home / ".cursor/hooks.json")

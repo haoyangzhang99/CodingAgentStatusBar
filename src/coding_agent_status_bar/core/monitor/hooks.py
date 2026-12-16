@@ -5,10 +5,9 @@ import json
 import math
 import os
 import time
-from pathlib import Path
 
 from ..models import Agent, HookState, SessionStatus, Tool
-from .usage import read_claude_usage, read_codex_usage
+from ..paths import config_dir, folder_name
 
 CODEX_BUNDLE_ID = "com.openai.codex"
 CLAUDE_BUNDLE_ID = "com.anthropic.claudefordesktop"
@@ -33,26 +32,18 @@ def app_running(bundle_id: str) -> bool:
 
 
 def read_codex_state() -> HookState:
-    state = read_hook_state("codex", CODEX_BUNDLE_ID, "Codex")
-    if state.running:
-        state.usage = read_codex_usage()
-    return state
+    return read_hook_state("codex", CODEX_BUNDLE_ID, "Codex")
 
 
 def read_claude_state() -> HookState:
-    state = read_hook_state("claude", CLAUDE_BUNDLE_ID, "Claude Code")
-    if state.running:
-        state.usage = read_claude_usage()
-    return state
+    return read_hook_state("claude", CLAUDE_BUNDLE_ID, "Claude Code")
 
 
 def read_cursor_state() -> HookState:
-    # Cursor doesn't report its usage limits, so it has no usage rows.
     return read_hook_state("cursor", CURSOR_BUNDLE_ID, "Cursor")
 
 
 def read_antigravity_state() -> HookState:
-    # Antigravity doesn't report its usage limits, so it has no usage rows.
     return read_hook_state("antigravity", ANTIGRAVITY_BUNDLE_ID, "Antigravity")
 
 
@@ -61,7 +52,7 @@ def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
     now = time.time() * 1000
     live = False
     recent: list[tuple[float, Agent]] = []
-    for path in (Path.home() / ".config/coding-agent-status-bar" / folder).glob("*.json"):
+    for path in (config_dir() / folder).glob("*.json"):
         try:
             data = json.loads(path.read_text())
             pid, updated, directory = data["pid"], data["updated"], data["directory"]
@@ -93,8 +84,8 @@ def read_hook_state(folder: str, bundle_id: str, name: str) -> HookState:
             continue
         recent.append((updated, Agent(
             id=path.stem,
-            title=os.path.basename(directory) or name,
-            dir=os.path.basename(directory),
+            title=folder_name(directory) or name,
+            dir=folder_name(directory),
             full_dir=directory,
             status=SessionStatus.BUSY if status == "busy" else SessionStatus.IDLE,
             tools=[Tool(name="Approval required", permission_pending=True)] if permission else [],

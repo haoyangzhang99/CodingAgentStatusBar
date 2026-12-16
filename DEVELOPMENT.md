@@ -33,9 +33,8 @@ The whole app is these parts:
 | `integrations/launcher.m` | Native app executable that embeds Python |
 | `src/coding_agent_status_bar/core/monitor/bridge.py` | Reads snapshots into app state |
 | `src/coding_agent_status_bar/core/monitor/hooks.py` | Reads Codex, Claude Code, Cursor and Antigravity status files into app state |
-| `src/coding_agent_status_bar/core/monitor/usage.py` | Reads Codex and Claude subscription usage |
-| `src/coding_agent_status_bar/core/reminders.py` | Low-usage reminders and their dismissal |
 | `src/coding_agent_status_bar/core/settings.py` | Which parts of the dropdown are turned on, and saving that |
+| `src/coding_agent_status_bar/core/paths.py` | The folder shared with the plugin and the hooks |
 | `src/coding_agent_status_bar/core/models.py` | Session, tool, and state data classes |
 | `src/coding_agent_status_bar/app/` | Menu bar app: status label, icons, dropdown, polling loop |
 | `src/coding_agent_status_bar/ui/menu.py` | Builds the dropdown's session rows |
@@ -58,8 +57,8 @@ original repository and in this repository's Git history.
 ## Tests
 
 ```sh
-make test                   # Python tests (about 350) and plugin tests
-make lint                   # ruff and shellcheck
+make test                   # Python tests (about 500) and plugin tests
+make lint                   # ruff (including integrations/) and shellcheck
 ```
 
 Python tests run in parallel and in random order by default.
@@ -69,22 +68,16 @@ Python tests run in parallel and in random order by default.
 | File | Contents |
 |---|---|
 | `~/Library/Logs/CodingAgentStatusBar/coding-agent-status-bar.log` | Startup, each status change, errors |
-| `~/Library/Logs/CodingAgentStatusBar/launcher.log` | Python startup errors from the native launcher |
+| `~/Library/Logs/CodingAgentStatusBar/launcher.log` | Python startup errors from the native launcher; past 1 MB it moves to `launcher.log.1` at the next start |
 | `~/.config/coding-agent-status-bar/bridge/*.json` | Live snapshots written by the plugin |
 | `~/.config/coding-agent-status-bar/codex/*.json` | Codex session status written by the hooks |
 | `~/.config/coding-agent-status-bar/claude/*.json` | Claude Code session status written by the hooks |
 | `~/.config/coding-agent-status-bar/cursor/*.json` | Cursor chat status written by the hooks |
 | `~/.config/coding-agent-status-bar/antigravity/*.json` | Antigravity conversation status written by the hooks |
-| `~/.config/coding-agent-status-bar/claude-usage.json` | Claude usage written by the Claude Code status line |
-| `~/.config/coding-agent-status-bar/dismissed-reminders.json` | Low-usage reminders already seen |
 | `~/.config/coding-agent-status-bar/settings.json` | Parts of the dropdown turned on or off in Settings |
 
-**No usage in the dropdown:**
-- Codex: its newest session files should contain `token_count` events with `rate_limits`; they
-  don't when you sign in with an API key instead of a ChatGPT plan.
-- Claude: check that `"statusLine"` in `~/.claude/settings.json` runs
-  `coding-agent-status-bar-claude.py statusline`, and that `claude-usage.json` exists. It appears
-  after a reply in Claude Code in a terminal, on a Pro or Max plan.
+If `XDG_CONFIG_HOME` was set when you ran `./install.sh`, the files above are in that folder instead
+of `~/.config`. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` likewise replace `~/.codex` and `~/.claude` below.
 
 **No Codex status:**
 - Check that `~/.codex/hooks.json` has hooks running `coding-agent-status-bar-codex.py`; if not, run

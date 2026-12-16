@@ -1,8 +1,12 @@
 #import <Foundation/Foundation.h>
 #include <Python.h>
 
+// launcher.log keeps at most this much from earlier runs, plus as much again in launcher.log.1.
+static const unsigned long long MAX_LOG_SIZE = 1024 * 1024;
+
 // Native executable for "Coding Agent Status Bar.app". install.sh compiles it with
-// PYTHON_EXECUTABLE set to the project's virtual environment interpreter.
+// PYTHON_EXECUTABLE set to the project's virtual environment interpreter and, if you use
+// XDG_CONFIG_HOME, STATUS_BAR_CONFIG_HOME set to it.
 int main(int argc, char **argv) {
     @autoreleasepool {
         // Keep the native executable inside the bundle while Python runs in-process.
@@ -14,8 +18,18 @@ int main(int argc, char **argv) {
             [NSFileManager.defaultManager createDirectoryAtPath:dir
                 withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *log = [dir stringByAppendingPathComponent:@"launcher.log"];
+            NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:log error:nil];
+            if (attributes.fileSize > MAX_LOG_SIZE)
+                rename(log.fileSystemRepresentation,
+                    [log stringByAppendingString:@".1"].fileSystemRepresentation);
             freopen(log.fileSystemRepresentation, "a", stderr);
         }
+
+#ifdef STATUS_BAR_CONFIG_HOME
+        // An app opened from the Dock or Finder doesn't get your shell's variables, so use the
+        // folder the plugin and hooks were installed with.
+        setenv("XDG_CONFIG_HOME", STATUS_BAR_CONFIG_HOME, 1);
+#endif
 
         PyConfig config;
         PyConfig_InitPythonConfig(&config);

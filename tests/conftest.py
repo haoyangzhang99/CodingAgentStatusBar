@@ -15,6 +15,9 @@ import pytest
 # Point HOME at a throwaway folder before any app module is imported, so tests
 # never write to the real ~/Library/Logs or read real status snapshots.
 os.environ["HOME"] = tempfile.mkdtemp(prefix="coding-agent-status-bar-tests-")
+# These move config folders, so one set in your shell would lead tests back to real files.
+for _variable in ("XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+    os.environ.pop(_variable, None)
 
 # Add src directory to path for imports
 src_path = Path(__file__).parent.parent / "src"

@@ -8,22 +8,34 @@ Each Codex session gets one status file in ~/.config/coding-agent-status-bar/cod
 its status, project folder, Codex's process ID and a timestamp: never prompts, messages, tool
 names, tool arguments or output. Hooks never print or block, so Codex behaves as before.
 
-`install` and `uninstall` add or remove these hooks in ~/.codex/hooks.json, leaving other
-hooks untouched. Uses the standard library only, so Codex can run it with `python -I -S`.
+`install` and `uninstall` add or remove these hooks in hooks.json in $CODEX_HOME (~/.codex by
+default), leaving other hooks untouched. Uses the standard library only, so Codex can run it with
+`python -I -S`.
 """
 
 import json
 import os
 import shlex
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, or ~/.config if that's unset or not an absolute path."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / ".config"
+
+
 BUNDLE_ID = "io.github.haoyangzhang99.CodingAgentStatusBar"
-CONFIG_DIR = Path.home() / ".config" / "coding-agent-status-bar"
+CONFIG_DIR = config_home() / "coding-agent-status-bar"
 STATUS_DIR = CONFIG_DIR / "codex"
-HOOKS_FILE = Path.home() / ".codex" / "hooks.json"
+DEFAULT_HOOKS_FILE = Path.home() / ".codex" / "hooks.json"
+# Codex keeps its files in $CODEX_HOME if you set it.
+CODEX_HOME = os.environ.get("CODEX_HOME")
+HOOKS_FILE = Path(CODEX_HOME).absolute() / "hooks.json" if CODEX_HOME else DEFAULT_HOOKS_FILE
 SCRIPT = Path(__file__).resolve()
 # Our hook commands are recognized by this file name, or by its name before the app was
 # renamed from OpenCode Status Bar.
@@ -166,11 +178,19 @@ def is_ours(handler: object) -> bool:
     return any(marker in command for marker in MARKERS)
 
 
+def our_environment() -> str:
+    """Sets XDG_CONFIG_HOME for our commands if you use it: desktop apps don't get your shell's
+    variables, and every part of the status bar must use the same folder."""
+    home = config_home()
+    return "" if home == Path.home() / ".config" else f"XDG_CONFIG_HOME={shlex.quote(str(home))} "
+
+
 def our_command(argument: str) -> str:
     # "|| true" keeps Codex working when Python can't even start the script (moved, deleted, or
     # denied by macOS privacy protection): it exits 2 then, and a UserPromptSubmit or PreToolUse
     # hook that exits 2 blocks your prompt or Codex's tool call.
-    return f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument} || true"
+    script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
+    return f"{our_environment()}{script} || true"
 
 
 def our_group(event: str) -> dict:
@@ -190,9 +210,9 @@ def without_ours(groups: list) -> list:
     return result
 
 
-def load_hooks() -> dict:
+def load_hooks(path: Path) -> dict:
     """Read hooks.json, refusing to rewrite a file with an unexpected shape."""
-    config = json.loads(HOOKS_FILE.read_text()) if HOOKS_FILE.exists() else {}
+    config = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(config, dict) or not isinstance(config.setdefault("hooks", {}), dict):
         raise ValueError("expected an object with a \"hooks\" object")
     for event, groups in config["hooks"].items():
@@ -203,25 +223,28 @@ def load_hooks() -> dict:
     return config
 
 
-def save_hooks(config: dict) -> None:
-    backup = HOOKS_FILE.with_name(HOOKS_FILE.name + ".bak-coding-agent-status-bar")
+def save_hooks(path: Path, config: dict) -> None:
+    backup = path.with_name(path.name + ".bak-coding-agent-status-bar")
     # A backup made under the app's previous name predates all of our hooks, so keep it.
-    legacy = HOOKS_FILE.with_name(HOOKS_FILE.name + ".bak-opencode-status-bar")
+    legacy = path.with_name(path.name + ".bak-opencode-status-bar")
     if legacy.exists() and not backup.exists():
         legacy.rename(backup)
-    if HOOKS_FILE.exists() and not backup.exists():
-        backup.write_bytes(HOOKS_FILE.read_bytes())
-    temporary = HOOKS_FILE.with_name(f"{HOOKS_FILE.name}.{os.getpid()}.tmp")
+    if path.exists() and not backup.exists():
+        backup.write_bytes(path.read_bytes())
+        os.chmod(backup, stat.S_IMODE(path.stat().st_mode))
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps(config, indent=2) + "\n")
-    os.replace(temporary, HOOKS_FILE)
+    if path.exists():
+        os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
+    os.replace(temporary, path)
 
 
 def install() -> int:
     if not HOOKS_FILE.parent.is_dir():
-        print("Codex not found (no ~/.codex folder); skipped the Codex hooks.")
+        print(f"Codex not found (no {HOOKS_FILE.parent} folder); skipped the Codex hooks.")
         return 0
     try:
-        config = load_hooks()
+        config = load_hooks(HOOKS_FILE)
     except ValueError as exc:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
@@ -236,7 +259,7 @@ def install() -> int:
         hooks[event] = without_ours(groups) + [our_group(event)]
         changed = True
     if changed:
-        save_hooks(config)
+        save_hooks(HOOKS_FILE, config)
         print(f"Added the Codex hooks to {HOOKS_FILE}.")
         print("Codex skips new hooks until you trust them: in Codex, run /hooks and trust them.")
     else:
@@ -245,12 +268,17 @@ def install() -> int:
 
 
 def uninstall() -> int:
-    if not HOOKS_FILE.exists():
+    """Remove our hooks, also from ~/.codex, where they always went before CODEX_HOME was read."""
+    return max(remove_hooks(path) for path in {HOOKS_FILE, DEFAULT_HOOKS_FILE})
+
+
+def remove_hooks(path: Path) -> int:
+    if not path.exists():
         return 0
     try:
-        config = load_hooks()
+        config = load_hooks(path)
     except ValueError as exc:
-        print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
+        print(f"Could not read {path} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     hooks = config["hooks"]
     changed = False
@@ -263,8 +291,8 @@ def uninstall() -> int:
             else:
                 del hooks[event]
     if changed:
-        save_hooks(config)
-        print(f"Removed the Codex hooks from {HOOKS_FILE}.")
+        save_hooks(path, config)
+        print(f"Removed the Codex hooks from {path}.")
     return 0
 
 

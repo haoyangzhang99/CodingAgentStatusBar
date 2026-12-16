@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -20,7 +21,7 @@ APPS = {
 @pytest.fixture(params=sorted(APPS))
 def app(request, tmp_path, monkeypatch):
     """(status folder, reader, desktop app bundle ID) for each app reported by hooks."""
-    monkeypatch.setattr(hooks.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
     path = tmp_path / ".config/coding-agent-status-bar" / request.param
     path.mkdir(parents=True)
@@ -63,7 +64,7 @@ def test_approval_becomes_a_pending_tool(folder, read):
 
 
 def test_question_waits_for_an_answer(tmp_path, monkeypatch):
-    monkeypatch.setattr(hooks.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
     folder = tmp_path / ".config/coding-agent-status-bar/claude"
     folder.mkdir(parents=True)
@@ -122,7 +123,7 @@ def test_desktop_app_counts_as_running(app, monkeypatch):
 
 
 def test_apps_read_only_their_own_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(hooks.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(hooks, "app_running", lambda bundle_id: False)
     folder = tmp_path / ".config/coding-agent-status-bar/codex"
     folder.mkdir(parents=True)
@@ -133,12 +134,29 @@ def test_apps_read_only_their_own_folder(tmp_path, monkeypatch):
     assert not hooks.read_antigravity_state().running
 
 
-@pytest.mark.parametrize("reader", [hooks.read_cursor_state, hooks.read_antigravity_state])
-def test_apps_without_usage(tmp_path, monkeypatch, reader):
-    monkeypatch.setattr(hooks.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(hooks, "app_running", lambda bundle_id: True)
-    state = reader()
-    assert state.running and state.usage is None
+@pytest.mark.parametrize("directory,title", [
+    ("/work/project/", "project"), ("/work/project//", "project"),
+])
+def test_folder_name_ignores_trailing_slashes(folder, read, directory, title):
+    write(folder, directory=directory)
+    [session] = read().sessions
+    assert (session.title, session.dir, session.full_dir) == (title, title, directory)
+
+
+@pytest.mark.parametrize("directory", ["/", ""])
+def test_app_name_stands_in_for_a_missing_folder_name(folder, read, directory):
+    write(folder, directory=directory)
+    [session] = read().sessions
+    assert session.title in ("Codex", "Claude Code", "Cursor", "Antigravity")
+
+
+def test_status_files_are_read_from_xdg_config_home(folder, read, tmp_path, monkeypatch):
+    moved = tmp_path / "xdg/coding-agent-status-bar" / folder.name
+    moved.mkdir(parents=True)
+    write(moved)
+    assert not read().running
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert read().running
 
 
 def test_app_running_checks_bundle_id():

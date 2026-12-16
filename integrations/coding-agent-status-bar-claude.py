@@ -10,17 +10,14 @@ messages, tool names, tool arguments or output. Hooks never print or block, so C
 behaves as before. Cursor runs these hooks for its own chats too; those are ignored here and
 reported by the Cursor hooks instead.
 
-`statusline` is Claude Code's status line command. Claude Code passes it the subscription usage
-(5-hour and weekly limits), which it saves to ~/.config/coding-agent-status-bar/claude-usage.json
-and prints as a short line at the bottom of the terminal.
-
-`install` and `uninstall` add or remove these hooks and the status line in
-~/.claude/settings.json, leaving other hooks and settings untouched, and never replacing a status
-line you set up yourself. Uses the standard library only, so it can run with `python -I -S`.
+`install` and `uninstall` add or remove these hooks in settings.json in $CLAUDE_CONFIG_DIR
+(~/.claude by default), leaving other hooks and settings untouched. Both also remove the status
+line that earlier versions added there to show subscription usage, and the files it saved; until
+then `statusline` does nothing. Uses the standard library only, so it can run with
+`python -I -S`.
 """
 
 import json
-import math
 import os
 import shlex
 import stat
@@ -29,10 +26,20 @@ import sys
 import time
 from pathlib import Path
 
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, or ~/.config if that's unset or not an absolute path."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / ".config"
+
+
 BUNDLE_ID = "io.github.haoyangzhang99.CodingAgentStatusBar"
-CONFIG_DIR = Path.home() / ".config" / "coding-agent-status-bar"
+CONFIG_DIR = config_home() / "coding-agent-status-bar"
 STATUS_DIR = CONFIG_DIR / "claude"
-SETTINGS_FILE = Path.home() / ".claude" / "settings.json"
+DEFAULT_SETTINGS_FILE = Path.home() / ".claude" / "settings.json"
+# Claude Code keeps its settings in $CLAUDE_CONFIG_DIR if you set it.
+CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR")
+SETTINGS_FILE = Path(CLAUDE_DIR).absolute() / "settings.json" if CLAUDE_DIR else DEFAULT_SETTINGS_FILE
 SCRIPT = Path(__file__).resolve()
 # Our hook commands are recognized by this file name, or by its name before the app was
 # renamed from OpenCode Status Bar.
@@ -42,11 +49,6 @@ PRUNE_AFTER = 24 * 60 * 60
 SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh"}
 # The tool Claude uses to ask you a question; it waits for an answer, not an approval.
 QUESTION_TOOL = "AskUserQuestion"
-USAGE_FILE = CONFIG_DIR / "claude-usage.json"
-# Usage window -> its name in the status line.
-USAGE_WINDOWS = {"five_hour": "5h", "seven_day": "week"}
-# Readings whose reset times are this close (in seconds) belong to the same window.
-SAME_WINDOW = 600
 
 # Claude Code event -> argument passed to this script.
 EVENTS = {
@@ -210,60 +212,6 @@ def handle(event: str, payload: dict) -> None:
         write("idle")
 
 
-# --- Status line -------------------------------------------------------------------------
-
-
-def clean_window(window: object) -> dict | None:
-    """A usage window's percent used and reset time, or None if it isn't valid."""
-    if not isinstance(window, dict):
-        return None
-    values = {key: window.get(key) for key in ("used_percentage", "resets_at")}
-    if not all(type(v) in (int, float) and math.isfinite(v) for v in values.values()):
-        return None
-    return values
-
-
-def merge_usage(saved: dict, received: dict, now: float) -> dict:
-    """Combine the saved usage with a session's. A session that has been idle passes its last,
-    possibly older, numbers; usage only grows within a window, so the larger one is newer."""
-    merged = {}
-    for key in USAGE_WINDOWS:
-        new, old = clean_window(received.get(key)), clean_window(saved.get(key))
-        if old and old["resets_at"] <= now:
-            old = None
-        if new and old:
-            if abs(new["resets_at"] - old["resets_at"]) <= SAME_WINDOW:
-                new = {**new, "used_percentage": max(new["used_percentage"], old["used_percentage"])}
-            elif old["resets_at"] > new["resets_at"]:
-                new = old  # The session's window has already ended.
-        if new or old:
-            merged[key] = new or old
-    return merged
-
-
-def statusline(payload: dict) -> str:
-    """Save Claude's usage for the menu bar app, and return the line Claude Code shows."""
-    now = time.time()
-    saved = read_status(USAGE_FILE)
-    saved_limits = saved.get("limits") if saved.get("version") == 1 else None
-    saved_limits = saved_limits if isinstance(saved_limits, dict) else {}
-    received = payload.get("rate_limits")
-    received = received if isinstance(received, dict) else {}
-    fresh = {key: clean_window(received.get(key)) for key in USAGE_WINDOWS}
-    fresh = {key: window for key, window in fresh.items() if window}
-    limits = merge_usage(saved_limits, received, now)
-    # Save only numbers at least as new as the saved ones, so their time stays right.
-    if fresh and all(limits.get(key) == window for key, window in fresh.items()):
-        write_json(USAGE_FILE, {"version": 1, "updated": int(now * 1000), "limits": limits})
-    parts = []
-    for key, name in USAGE_WINDOWS.items():
-        window = limits.get(key)
-        if window:
-            used = 0 if window["resets_at"] <= now else window["used_percentage"]
-            parts.append(f"{name} {math.floor(min(100, max(0, 100 - used)))}% left")
-    return " · ".join(parts)
-
-
 # --- Install and uninstall ---------------------------------------------------------------
 
 
@@ -274,15 +222,51 @@ def is_ours(handler: object) -> bool:
     return any(marker in command for marker in MARKERS)
 
 
+def our_environment() -> str:
+    """Sets XDG_CONFIG_HOME for our commands if you use it: desktop apps don't get your shell's
+    variables, and every part of the status bar must use the same folder."""
+    home = config_home()
+    return "" if home == Path.home() / ".config" else f"XDG_CONFIG_HOME={shlex.quote(str(home))} "
+
+
 def our_command(argument: str) -> str:
     # "|| true" keeps Claude Code working when Python can't even start the script (moved, deleted,
     # or denied by macOS privacy protection): it exits 2 then, and a UserPromptSubmit or PreToolUse
     # hook that exits 2 blocks your prompt or Claude's tool call.
-    return f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument} || true"
+    script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
+    return f"{our_environment()}{script} || true"
 
 
-def our_status_line() -> dict:
-    return {"type": "command", "command": our_command("statusline")}
+def is_our_status_line(line: object) -> bool:
+    """Whether this is the status line earlier versions added, to learn Claude's usage. It must
+    be that whole command: one of yours may run our script too, and stays."""
+    if not isinstance(line, dict):
+        return False
+    try:
+        words = shlex.split(str(line.get("command", "")))
+    except ValueError:
+        return False
+    if words[-2:] == ["||", "true"]:
+        words = words[:-2]
+    if len(words) < 3:
+        return False
+    python, *options, script, argument = words
+    return (
+        os.path.basename(python).startswith("python")
+        and options in ([], ["-I", "-S"])
+        and os.path.basename(script) in MARKERS
+        and argument == "statusline"
+    )
+
+
+def remove_usage_files() -> None:
+    """Delete what earlier versions saved to show subscription usage."""
+    for folder in {CONFIG_DIR, Path.home() / ".config" / "coding-agent-status-bar"}:
+        for name in ("claude-usage.json", "dismissed-reminders.json"):
+            try:
+                (folder / name).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def our_group(event: str) -> dict:
@@ -302,9 +286,9 @@ def without_ours(groups: list) -> list:
     return result
 
 
-def load_settings() -> dict:
+def load_settings(path: Path) -> dict:
     """Read settings.json, refusing to rewrite a file with an unexpected shape."""
-    settings = json.loads(SETTINGS_FILE.read_text()) if SETTINGS_FILE.exists() else {}
+    settings = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict):
         raise ValueError("expected an object whose \"hooks\" is an object")
     for event, groups in settings.get("hooks", {}).items():
@@ -315,27 +299,35 @@ def load_settings() -> dict:
     return settings
 
 
-def save_settings(settings: dict) -> None:
-    backup = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".bak-coding-agent-status-bar")
+def save_settings(path: Path, settings: dict) -> None:
+    backup = path.with_name(path.name + ".bak-coding-agent-status-bar")
     # A backup made under the app's previous name predates all of our hooks, so keep it.
-    legacy = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".bak-opencode-status-bar")
+    legacy = path.with_name(path.name + ".bak-opencode-status-bar")
     if legacy.exists() and not backup.exists():
         legacy.rename(backup)
-    if SETTINGS_FILE.exists() and not backup.exists():
-        backup.write_bytes(SETTINGS_FILE.read_bytes())
-    temporary = SETTINGS_FILE.with_name(f"{SETTINGS_FILE.name}.{os.getpid()}.tmp")
+    if path.exists() and not backup.exists():
+        backup.write_bytes(path.read_bytes())
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps(settings, indent=2) + "\n")
-    if SETTINGS_FILE.exists():
-        os.chmod(temporary, stat.S_IMODE(SETTINGS_FILE.stat().st_mode))
-    os.replace(temporary, SETTINGS_FILE)
+    if path.exists():
+        os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
+    os.replace(temporary, path)
 
 
 def install() -> int:
+    remove_usage_files()
+    if SETTINGS_FILE != DEFAULT_SETTINGS_FILE:
+        # Earlier versions always used ~/.claude. Hooks there still work for sessions without
+        # CLAUDE_CONFIG_DIR, but the status line only hides Claude Code's own footer.
+        clean_settings(DEFAULT_SETTINGS_FILE, hooks=False)
     if not SETTINGS_FILE.parent.is_dir():
-        print("Claude Code not found (no ~/.claude folder); skipped the Claude Code hooks.")
+        print(
+            f"Claude Code not found (no {SETTINGS_FILE.parent} folder); "
+            "skipped the Claude Code hooks."
+        )
         return 0
     try:
-        settings = load_settings()
+        settings = load_settings(SETTINGS_FILE)
     except ValueError as exc:
         print(f"Could not read {SETTINGS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
@@ -348,53 +340,57 @@ def install() -> int:
             continue
         hooks[event] = without_ours(groups) + [our_group(event)]
         changed = True
-    # Claude Code allows one status line; never replace one you set up yourself.
-    line = settings.get("statusLine")
-    if line is None or is_ours(line):
-        if line != our_status_line():
-            settings["statusLine"] = our_status_line()
-            changed = True
+    old_line = is_our_status_line(settings.get("statusLine"))
+    if old_line:
+        del settings["statusLine"]
+    if changed or old_line:
+        save_settings(SETTINGS_FILE, settings)
+    if old_line:
+        print(f"Removed the old usage status line from {SETTINGS_FILE}.")
     if changed:
-        save_settings(settings)
         print(f"Added the Claude Code hooks to {SETTINGS_FILE}.")
     else:
         print(f"The Claude Code hooks in {SETTINGS_FILE} are up to date.")
-    if is_ours(settings.get("statusLine")):
-        print("Claude usage appears after your next reply in Claude Code in a terminal.")
-    else:
-        print(
-            "You already have a Claude Code status line, so it was left as is and Claude usage "
-            "won't be shown. Remove \"statusLine\" from the settings and run this again to show it."
-        )
     return 0
 
 
 def uninstall() -> int:
-    if not SETTINGS_FILE.exists():
+    """Remove our hooks and old status line, also from ~/.claude, where they always went before
+    CLAUDE_CONFIG_DIR was read."""
+    remove_usage_files()
+    return max(clean_settings(path) for path in {SETTINGS_FILE, DEFAULT_SETTINGS_FILE})
+
+
+def clean_settings(path: Path, hooks: bool = True) -> int:
+    """Remove the status line earlier versions added to a settings file and, unless told
+    otherwise, our hooks."""
+    if not path.exists():
         return 0
     try:
-        settings = load_settings()
+        settings = load_settings(path)
     except ValueError as exc:
-        print(f"Could not read {SETTINGS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
+        print(f"Could not read {path} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
-    hooks = settings.get("hooks", {})
-    changed = False
-    for event in list(hooks):
-        groups = without_ours(hooks[event])
-        if groups != hooks[event]:
-            changed = True
-            if groups:
-                hooks[event] = groups
-            else:
-                del hooks[event]
-    if is_ours(settings.get("statusLine")):
+    removed = []
+    if hooks:
+        events = settings.get("hooks", {})
+        for event in list(events):
+            groups = without_ours(events[event])
+            if groups != events[event]:
+                removed = ["Claude Code hooks"]
+                if groups:
+                    events[event] = groups
+                else:
+                    del events[event]
+        if removed and not events:
+            del settings["hooks"]
+    if is_our_status_line(settings.get("statusLine")):
         del settings["statusLine"]
-        changed = True
-    if changed:
-        if not hooks:
-            settings.pop("hooks", None)
-        save_settings(settings)
-        print(f"Removed the Claude Code hooks from {SETTINGS_FILE}.")
+        removed.append("old usage status line")
+    if removed:
+        save_settings(path, settings)
+        for what in removed:
+            print(f"Removed the {what} from {path}.")
     return 0
 
 
@@ -406,11 +402,7 @@ def main(argv: list[str]) -> int:
         return uninstall()
     try:
         payload = json.load(sys.stdin)
-        if not isinstance(payload, dict):
-            payload = {}
-        if command == "statusline":
-            print(statusline(payload))
-        else:
+        if isinstance(payload, dict) and command != "statusline":
             handle(command, payload)
     except Exception:
         # A status bar must never disrupt Claude Code.

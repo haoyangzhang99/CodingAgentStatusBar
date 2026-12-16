@@ -22,8 +22,15 @@ import sys
 import time
 from pathlib import Path
 
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, or ~/.config if that's unset or not an absolute path."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / ".config"
+
+
 BUNDLE_ID = "io.github.haoyangzhang99.CodingAgentStatusBar"
-CONFIG_DIR = Path.home() / ".config" / "coding-agent-status-bar"
+CONFIG_DIR = config_home() / "coding-agent-status-bar"
 STATUS_DIR = CONFIG_DIR / "cursor"
 HOOKS_FILE = Path.home() / ".cursor" / "hooks.json"
 SCRIPT = Path(__file__).resolve()
@@ -170,13 +177,20 @@ def answer(argument: str) -> str:
     return json.dumps({"continue": True} if argument == "prompt" else {})
 
 
+def our_environment() -> str:
+    """Sets XDG_CONFIG_HOME for our commands if you use it: desktop apps don't get your shell's
+    variables, and every part of the status bar must use the same folder."""
+    home = config_home()
+    return "" if home == Path.home() / ".config" else f"XDG_CONFIG_HOME={shlex.quote(str(home))} "
+
+
 def our_hook(event: str) -> dict:
     # If Python can't even start the script (moved, deleted, or denied by macOS privacy
     # protection), it exits with 2, which Cursor reads as "block". The printf still gives the
     # usual answer and exits 0, so a prompt is never held back.
     argument = EVENTS[event]
     script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
-    command = f"{script} || printf '%s' {shlex.quote(answer(argument))}"
+    command = f"{our_environment()}{script} || printf '%s' {shlex.quote(answer(argument))}"
     return {"command": command, "timeout": TIMEOUT}
 
 

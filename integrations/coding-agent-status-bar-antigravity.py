@@ -25,9 +25,18 @@ import sys
 import time
 from pathlib import Path
 
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, or ~/.config if that's unset or not an absolute path."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(value) if os.path.isabs(value) else Path.home() / ".config"
+
+
 BUNDLE_ID = "io.github.haoyangzhang99.CodingAgentStatusBar"
-ANTIGRAVITY_APP = Path("/Applications/Antigravity.app")
-CONFIG_DIR = Path.home() / ".config" / "coding-agent-status-bar"
+ANTIGRAVITY_APPS = [
+    folder / "Antigravity.app" for folder in (Path("/Applications"), Path.home() / "Applications")
+]
+CONFIG_DIR = config_home() / "coding-agent-status-bar"
 STATUS_DIR = CONFIG_DIR / "antigravity"
 GEMINI_DIR = Path.home() / ".gemini"
 HOOKS_FILE = GEMINI_DIR / "config" / "hooks.json"
@@ -188,13 +197,20 @@ def is_ours(handler: object) -> bool:
     return isinstance(handler, dict) and MARKER in str(handler.get("command", ""))
 
 
+def our_environment() -> str:
+    """Sets XDG_CONFIG_HOME for our commands if you use it: desktop apps don't get your shell's
+    variables, and every part of the status bar must use the same folder."""
+    home = config_home()
+    return "" if home == Path.home() / ".config" else f"XDG_CONFIG_HOME={shlex.quote(str(home))} "
+
+
 def our_command(argument: str) -> str:
     # Antigravity reads a hook's answer from its output. If Python can't even start the script
     # (moved, deleted, or denied by macOS privacy protection), the printf still gives the same
     # answer and exits 0. The "ask" hook runs only for the question tool, as its matcher says.
     script = f"{shlex.quote(sys.executable)} -I -S {shlex.quote(str(SCRIPT))} {argument}"
     answer = ALLOW_QUESTION if argument == "ask" else EMPTY
-    return f"{script} || printf '%s' {shlex.quote(answer)}"
+    return f"{our_environment()}{script} || printf '%s' {shlex.quote(answer)}"
 
 
 def our_hook() -> dict:
@@ -239,8 +255,10 @@ def save_hooks(config: dict) -> None:
 
 
 def install() -> int:
-    if not (GEMINI_DIR / "config").is_dir() and not ANTIGRAVITY_APP.is_dir():
-        print("Antigravity not found (no ~/.gemini/config folder); skipped the Antigravity hooks.")
+    if not (GEMINI_DIR / "config").is_dir() and not any(
+        app.is_dir() for app in ANTIGRAVITY_APPS
+    ):
+        print("Antigravity not found (no app or ~/.gemini/config); skipped the Antigravity hooks.")
         return 0
     try:
         config = load_hooks()
