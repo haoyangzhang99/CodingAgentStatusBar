@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.unit.integrations.xdg import check_xdg_config_home
+from tests.unit.integrations.checks import PrivateFiles, check_xdg_config_home
 
 SCRIPT = Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-claude.py"
 PAYLOAD = {
@@ -377,6 +377,18 @@ class TestConfigFolders:
         assert len(json.loads((work / "settings.json").read_text())["hooks"]) == 10
         assert json.loads(default.read_text()) == {"theme": "dark"}
 
+    def test_another_profile_changes_only_when_named(self, home):
+        profile = home / ".claude-b/settings.json"
+        profile.parent.mkdir()
+        mine = {"theme": "dark", "env": {"KEY": "value"}}
+        profile.write_text(json.dumps({**mine, "statusLine": self.OLD_LINE}))
+        before = profile.read_bytes()
+        run(home, "install")
+        assert profile.read_bytes() == before
+        run(home, "install", env={"CLAUDE_CONFIG_DIR": str(profile.parent)})
+        settings = json.loads(profile.read_text())
+        assert len(settings.pop("hooks")) == 10 and settings == mine
+
     def test_uninstall_also_cleans_the_default_folder(self, home):
         work = home / "work-claude"
         work.mkdir()
@@ -394,3 +406,21 @@ class TestConfigFolders:
 
 def test_hooks_and_status_files_follow_xdg_config_home(home):
     check_xdg_config_home(home, run, "claude", "prompt", PAYLOAD, home / ".claude/settings.json")
+
+
+class TestPrivateFiles(PrivateFiles):
+    SCRIPT = SCRIPT
+    HOOKS_FILE = ".claude/settings.json"
+    BACKUPS = (".bak-coding-agent-status-bar", ".bak-opencode-status-bar")
+
+    def run(self, home, command):
+        return run(home, command)
+
+    def test_tightens_the_backup_in_the_default_folder_too(self, home, hooks_file):
+        """Earlier versions only used that folder, even with CLAUDE_CONFIG_DIR set."""
+        hooks_file.chmod(0o600)
+        self.backup(hooks_file).write_text("old")
+        self.backup(hooks_file).chmod(0o644)
+        (home / "other").mkdir()
+        run(home, "install", env={"CLAUDE_CONFIG_DIR": str(home / "other")})
+        assert stat.S_IMODE(self.backup(hooks_file).stat().st_mode) == 0o600

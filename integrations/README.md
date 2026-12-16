@@ -148,7 +148,9 @@ showing.
 
 `install` adds one hook group per event to the end of the `hooks` object in
 `~/.claude/settings.json`, keeping every other setting and the file's permissions, and backs the
-file up once to `settings.json.bak-coding-agent-status-bar`. Claude Code needs no trust step and picks
+file up once to `settings.json.bak-coding-agent-status-bar`. As with the other apps' hook files, the
+backup gets the same permissions, and one from an earlier version that more people can read is
+tightened. Claude Code needs no trust step and picks
 up changes on its own. `uninstall` removes only hooks whose command contains
 `coding-agent-status-bar-claude.py`, and the `hooks` object too if nothing else is left in it.
 Hooks and backups from the app's previous name are handled as for Codex.

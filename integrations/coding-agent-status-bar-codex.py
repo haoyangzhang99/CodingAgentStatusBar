@@ -40,6 +40,8 @@ SCRIPT = Path(__file__).resolve()
 # Our hook commands are recognized by this file name, or by its name before the app was
 # renamed from OpenCode Status Bar.
 MARKERS = ("coding-agent-status-bar-codex.py", "opencode-status-bar-codex.py")
+# What our backup's name ends with, now and before the app was renamed.
+BACKUPS = (".bak-coding-agent-status-bar", ".bak-opencode-status-bar")
 # SessionEnd and Interrupt hooks may not run longer than 3 seconds.
 TIMEOUT = 3
 PRUNE_AFTER = 24 * 60 * 60
@@ -223,23 +225,47 @@ def load_hooks(path: Path) -> dict:
     return config
 
 
+def write_private(path: Path, content: bytes, like: Path) -> None:
+    """Write a new file with the mode of `like`, or readable only by you if that doesn't exist.
+    It's private from the start, since these files can hold secrets."""
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(content)
+        if like.exists():
+            os.fchmod(file.fileno(), stat.S_IMODE(like.stat().st_mode))
+
+
+def tighten_backups(path: Path) -> None:
+    """Earlier versions could leave a backup that more people can read than the file itself."""
+    for name in BACKUPS:
+        backup = path.with_name(path.name + name)
+        try:
+            allowed, current = (stat.S_IMODE(p.stat().st_mode) for p in (path, backup))
+            if current & ~allowed:
+                os.chmod(backup, current & allowed)
+        except OSError:
+            pass
+
+
 def save_hooks(path: Path, config: dict) -> None:
-    backup = path.with_name(path.name + ".bak-coding-agent-status-bar")
+    backup = path.with_name(path.name + BACKUPS[0])
     # A backup made under the app's previous name predates all of our hooks, so keep it.
-    legacy = path.with_name(path.name + ".bak-opencode-status-bar")
+    legacy = path.with_name(path.name + BACKUPS[1])
     if legacy.exists() and not backup.exists():
         legacy.rename(backup)
     if path.exists() and not backup.exists():
-        backup.write_bytes(path.read_bytes())
-        os.chmod(backup, stat.S_IMODE(path.stat().st_mode))
+        write_private(backup, path.read_bytes(), like=path)
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(config, indent=2) + "\n")
-    if path.exists():
-        os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
-    os.replace(temporary, path)
+    try:
+        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=path)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def install() -> int:
+    for path in {HOOKS_FILE, DEFAULT_HOOKS_FILE}:
+        tighten_backups(path)
     if not HOOKS_FILE.parent.is_dir():
         print(f"Codex not found (no {HOOKS_FILE.parent} folder); skipped the Codex hooks.")
         return 0
@@ -273,6 +299,7 @@ def uninstall() -> int:
 
 
 def remove_hooks(path: Path) -> int:
+    tighten_backups(path)
     if not path.exists():
         return 0
     try:

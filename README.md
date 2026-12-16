@@ -171,6 +171,8 @@ git pull
 **If you installed a version that showed subscription usage**, run `./install.sh` after pulling: it
 removes the status line that version added to Claude Code, which brings back Claude Code's own
 footer tips. A status line of your own is left as it is. The app no longer shows or reads usage.
+For each other Claude Code profile, also run this here, with its folder:
+`CLAUDE_CONFIG_DIR=~/.claude-b .venv/bin/python integrations/coding-agent-status-bar-claude.py install`
 
 Restart OpenCode afterwards if the plugin changed. `git pull` stays on the version you
 installed; to move from OpenCode 1 to 2, see

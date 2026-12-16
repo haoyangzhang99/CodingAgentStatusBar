@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.unit.integrations.xdg import check_xdg_config_home
+from tests.unit.integrations.checks import PrivateFiles, check_xdg_config_home
 
 SCRIPT = Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-codex.py"
 PAYLOAD = {
@@ -240,17 +240,6 @@ class TestInstall:
         assert result.returncode == 0 and "Codex not found" in result.stdout
         assert not (tmp_path / ".codex").exists()
 
-    @pytest.mark.parametrize("mode", [0o600, 0o640])
-    def test_keeps_the_file_mode(self, home, mode):
-        path = home / ".codex/hooks.json"
-        self.write(home, self.EXISTING)
-        path.chmod(mode)
-        for command in ("install", "uninstall"):
-            run(home, command)
-            assert stat.S_IMODE(path.stat().st_mode) == mode
-        backup = home / ".codex/hooks.json.bak-coding-agent-status-bar"
-        assert stat.S_IMODE(backup.stat().st_mode) == mode
-
     def test_hooks_go_to_codex_home(self, home):
         work = home / "work-codex"
         work.mkdir()
@@ -272,3 +261,21 @@ class TestInstall:
 
 def test_hooks_and_status_files_follow_xdg_config_home(home):
     check_xdg_config_home(home, run, "codex", "prompt", PAYLOAD, home / ".codex/hooks.json")
+
+
+class TestPrivateFiles(PrivateFiles):
+    SCRIPT = SCRIPT
+    HOOKS_FILE = ".codex/hooks.json"
+    BACKUPS = (".bak-coding-agent-status-bar", ".bak-opencode-status-bar")
+
+    def run(self, home, command):
+        return run(home, command)
+
+    def test_tightens_the_backup_in_the_default_folder_too(self, home, hooks_file):
+        """Earlier versions only used that folder, even with CODEX_HOME set."""
+        hooks_file.chmod(0o600)
+        self.backup(hooks_file).write_text("old")
+        self.backup(hooks_file).chmod(0o644)
+        (home / "other").mkdir()
+        run(home, "install", env={"CODEX_HOME": str(home / "other")})
+        assert stat.S_IMODE(self.backup(hooks_file).stat().st_mode) == 0o600

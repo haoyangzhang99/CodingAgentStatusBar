@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.unit.integrations.xdg import check_xdg_config_home
+from tests.unit.integrations.checks import PrivateFiles, check_xdg_config_home
 
 SCRIPT = (
     Path(__file__).resolve().parents[3] / "integrations" / "coding-agent-status-bar-antigravity.py"
@@ -313,3 +313,11 @@ class TestInstall:
 
 def test_hooks_and_status_files_follow_xdg_config_home(home):
     check_xdg_config_home(home, run, "antigravity", "turn", PAYLOAD, home / ".gemini/config/hooks.json")
+
+
+class TestPrivateFiles(PrivateFiles):
+    SCRIPT = SCRIPT
+    HOOKS_FILE = ".gemini/config/hooks.json"
+
+    def run(self, home, command):
+        return run(home, command)
