@@ -48,14 +48,15 @@ def builder():
 
 @pytest.fixture
 def on_select():
-    return MagicMock()
+    """Gives each row its own callback, named for its session."""
+    return lambda session: f"show {session.pid if session is not None else None}"
 
 
 class TestTruncateWithTooltip:
     @pytest.mark.parametrize("text,max_length,prefix,expected,truncated", [
         ("Short", 20, "", "Short", False),
         ("A" * 20, 20, "", "A" * 20, False),
-        ("This is a very long text that exceeds the limit", 20, "", "This is a very lo...", True),
+        ("This is a very long text that exceeds the limit", 20, "", "This is a very long…", True),
         ("Hello", 20, ">>> ", ">>> Hello", False),
     ])
     def test_truncation(self, text, max_length, prefix, expected, truncated):
@@ -86,8 +87,7 @@ class TestBuildDynamicItems:
         assert [i.title for i in items] == ["OpenCode", "Test Agent", "Second"]
         # The header is a label, matching the Codex and Claude Code sections.
         assert items[0].callback is None
-        items[1].callback(None)
-        on_select.assert_called_once_with(None)
+        assert [i.callback for i in items[1:]] == ["show 0", "show 0"]
 
     def test_subagents_nest_under_parent_and_are_not_clickable(self, builder, on_select):
         parent = make_agent("root", "Root")
@@ -112,8 +112,8 @@ class TestBuildDynamicItems:
             connected(Instance(port=-1, agents=[waiting, nested])), on_select=on_select,
         )[1:]
         assert [i.title for i in items] == ["Child", "Approval required", "Nested"]
-        assert [i.symbol_name for i in items] == ["hand.raised", "hand.raised", "terminal"]
-        assert items[0].callback is on_select and items[2].callback is on_select
+        assert [items[0].symbol_name, items[2].symbol_name] == ["hand.raised", "terminal"]
+        assert items[0].callback and items[2].callback
         items[0]._menuitem.setIndentationLevel_.assert_not_called()
 
     def test_orphan_subagents_come_after_listed_sessions(self, builder):
@@ -136,7 +136,7 @@ class TestBuildDynamicItems:
         assert items[1]._menuitem.setImage_.call_args.args[0].isTemplate()
         # macOS 27 hides menu icons unless the item asks to show them.
         items[1]._menuitem.setPreferredImageVisibility_.assert_called_once_with(1)
-        assert items[1].callback is on_select
+        assert items[1].callback == "show 1"
 
         # After a session was seen, the idle row reuses its title.
         builder.build_dynamic_items(connected(Instance(port=-1, agents=[make_agent()])))
@@ -164,6 +164,44 @@ def test_real_menu_item_keeps_its_icon_visible():
         assert item._menuitem.preferredImageVisibility() == menu_module.IMAGE_VISIBLE
 
 
+def test_headers_are_native_section_headers():
+    """A real menu item, so this runs apart from the stand-in for rumps."""
+    import os
+    import subprocess
+
+    script = (
+        "from coding_agent_status_bar.ui.menu import section_header\n"
+        "import AppKit, rumps\n"
+        "item = section_header('Codex')\n"
+        "assert item.title == 'Codex'\n"
+        "native = AppKit.NSMenuItem.respondsToSelector_('sectionHeaderWithTitle:')\n"
+        "assert bool(native) == bool(native and item._menuitem.isSectionHeader())\n"
+        "app = rumps.App('test')\n"
+        "app.menu.add(item)\n"
+        "assert not item._menuitem.isEnabled() or native\n"
+    )
+    src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src"))
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONPATH": src}, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+class TestRowClicks:
+    def test_row_without_an_app_to_show_is_not_clickable(self, builder):
+        state = HookState(running=True, sessions=[make_agent()])
+        items = builder.build_hook_items(state, "Codex", on_select=lambda session: None)
+        assert [i.callback for i in items] == [None, None]
+
+    def test_tooltip_names_the_app_that_comes_forward(self, builder, on_select):
+        [item] = builder.build_agent_items(make_agent(host="Ghostty"), 0, on_select)
+        item._menuitem.setToolTip_.assert_called_once_with("Brings Ghostty to the front")
+
+    def test_tooltip_keeps_a_long_title(self, builder, on_select):
+        title = "A" * 60
+        [item] = builder.build_agent_items(make_agent(title=title, host="Ghostty"), 0, on_select)
+        item._menuitem.setToolTip_.assert_called_with(f"{title}\n\nBrings Ghostty to the front")
+
+
 class TestBuildHookItems:
     @pytest.mark.parametrize("state", [None, HookState(running=False, sessions=[make_agent()])])
     def test_hidden_while_app_is_not_running(self, builder, state):
@@ -174,7 +212,7 @@ class TestBuildHookItems:
         items = builder.build_hook_items(HookState(running=True), name, on_select=on_select)
         assert [i.title for i in items] == [name, f"{name} idle"]
         assert items[0].callback is None
-        assert items[1].symbol_name == "moon.zzz" and items[1].callback is on_select
+        assert items[1].symbol_name == "moon.zzz" and items[1].callback == "show None"
 
     def test_sessions_use_opencode_row_style(self, builder, on_select):
         approval = make_agent("a", "api", tools=[Tool(name="Approval required", permission_pending=True)])
@@ -183,10 +221,9 @@ class TestBuildHookItems:
             HookState(running=True, sessions=[approval, done]), "Codex", on_select=on_select
         )
         assert [i.title for i in items] == ["Codex", "api", "Approval required", "web"]
-        assert [i.symbol_name for i in items[1:]] == ["hand.raised", "hand.raised", "checkmark.circle"]
+        assert [items[1].symbol_name, items[3].symbol_name] == ["hand.raised", "checkmark.circle"]
         items[2]._menuitem.setToolTip_.assert_called_with("Codex is waiting for you to approve a request")
-        items[1].callback(None)
-        on_select.assert_called_once_with(None)
+        assert items[1].callback == "show 0" and items[2].callback is None
         assert not any(ch in i.title for i in items for ch in EMOJI)
 
     def test_claude_question_row(self, builder):
@@ -194,7 +231,7 @@ class TestBuildHookItems:
                           ask_user_title="Claude Code needs your answer")
         items = builder.build_hook_items(HookState(running=True, sessions=[asks]), "Claude Code")
         assert [i.title for i in items] == ["Claude Code", "api", "Claude Code needs your answer"]
-        assert [i.symbol_name for i in items[1:]] == ["questionmark.circle", "text.bubble"]
+        assert items[1].symbol_name == "questionmark.circle"
 
 
 class TestMenuSymbols:
@@ -215,7 +252,31 @@ class TestMenuSymbols:
         assert item._menuitem.setImage_.call_args.args[0].isTemplate()
 
 
+def color_of(image):
+    """The most colorful pixel's saturation."""
+    import AppKit
+
+    bitmap = AppKit.NSBitmapImageRep.imageRepWithData_(image.TIFFRepresentation())
+    colors = [
+        bitmap.colorAtX_y_(x, y).colorUsingColorSpaceName_(AppKit.NSCalibratedRGBColorSpace)
+        for x in range(bitmap.pixelsWide()) for y in range(bitmap.pixelsHigh())
+    ]
+    return max(color.saturationComponent() for color in colors if color.alphaComponent() > 0.5)
+
+
 class TestBuildAgentItems:
+    @pytest.mark.parametrize("kwargs,yellow", [
+        ({}, False),
+        ({"status": SessionStatus.IDLE}, False),
+        ({"tools": [Tool(name="Approval required", permission_pending=True)]}, True),
+        ({"has_pending_ask_user": True}, True),
+    ])
+    def test_only_a_session_that_needs_you_is_yellow(self, builder, kwargs, yellow):
+        item = builder.build_agent_items(make_agent(**kwargs), 0)[0]
+        image = item._menuitem.setImage_.call_args.args[0]
+        assert bool(image.isTemplate()) is not yellow
+        assert (color_of(image) > 0.5) is yellow
+
     @pytest.mark.parametrize("kwargs,symbol", [
         ({}, "terminal"),
         ({"status": SessionStatus.IDLE}, "checkmark.circle"),
@@ -237,8 +298,9 @@ class TestBuildAgentItems:
         agent = make_agent(tools=[Tool(name="Approval required", permission_pending=True)])
         items = builder.build_agent_items(agent, 0)
         assert [i.title for i in items] == ["Test Agent", "Approval required"]
-        assert items[1].symbol_name == "hand.raised"
-        items[1]._menuitem.setIndentationLevel_.assert_called_with(1)
+        # Only the session's own row has an icon.
+        items[1]._menuitem.setImage_.assert_not_called()
+        items[1]._menuitem.setIndentationLevel_.assert_called_with(2)
 
     def test_tools_without_a_pending_approval_are_not_listed(self, builder):
         agent = make_agent(tools=[Tool(name="bash")])
@@ -249,7 +311,7 @@ class TestBuildAgentItems:
                            ask_user_title="OpenCode needs your answer")
         items = builder.build_agent_items(agent, 0)
         assert [i.title for i in items] == ["Test Agent", "OpenCode needs your answer"]
-        assert items[1].symbol_name == "text.bubble"
+        items[1]._menuitem.setImage_.assert_not_called()
 
     def test_question_without_title_adds_no_row(self, builder):
         agent = make_agent(has_pending_ask_user=True, ask_user_title="")

@@ -60,9 +60,9 @@ class TestTruncateWithTooltip:
         assert isinstance(call_args, str)
         assert len(call_args) <= max_length
         if should_truncate:
-            # Truncated: tooltip set, ends with ..., correct length
+            # Truncated: tooltip set, ends with …, correct length
             mock_instance._menuitem.setToolTip_.assert_called_once()
-            assert call_args.endswith("...")
+            assert call_args.endswith("…")
             assert len(call_args) == max_length
         else:
             # Not truncated: no tooltip, original text
@@ -77,7 +77,7 @@ class TestTruncateWithTooltip:
 
     @pytest.mark.parametrize("text,max_length", LONG_TEXT_CASES)
     def test_long_text_truncation(self, mock_menu_item, text, max_length):
-        """Long text is truncated with '...' and has tooltip with full text."""
+        """Long text is truncated with '…' and has tooltip with full text."""
         MockMenuItem, mock_instance = mock_menu_item
         _truncate_with_tooltip = _get_truncate_function()
 
@@ -86,7 +86,7 @@ class TestTruncateWithTooltip:
 
         # Verify truncation
         assert len(call_args) == max_length
-        assert call_args.endswith("...")
+        assert call_args.endswith("…")
         assert isinstance(call_args, str)
         # Verify tooltip contains full original text
         mock_instance._menuitem.setToolTip_.assert_called_once_with(text)
@@ -122,7 +122,7 @@ class TestTruncateWithTooltip:
         MockMenuItem.assert_called_once()
         assert isinstance(call_args, str)
         if should_truncate:
-            assert call_args.endswith("...")
+            assert call_args.endswith("…")
             mock_instance._menuitem.setToolTip_.assert_called_once()
 
     def test_callback_passed_correctly(self, mock_menu_item):
@@ -173,7 +173,7 @@ class TestTruncateWithTooltip:
         assert len(call_args) == 15
         mock_instance._menuitem.setToolTip_.assert_called_once_with(text)
         assert isinstance(result, MagicMock)
-        assert call_args.endswith("...")
+        assert call_args.endswith("…")
 
 
 class TestTruncationConstants:
@@ -240,7 +240,7 @@ class TestRealWorldScenarios:
         assert call_args.startswith(prefix)
         assert isinstance(call_args, str)
         if should_truncate:
-            assert call_args.endswith("...")
+            assert call_args.endswith("…")
             mock_instance._menuitem.setToolTip_.assert_called_once_with(text)
         else:
             assert call_args == f"{prefix}{text}"

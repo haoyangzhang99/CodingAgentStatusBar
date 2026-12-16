@@ -7,6 +7,7 @@ import pytest
 
 from coding_agent_status_bar.core.models import SessionStatus
 from coding_agent_status_bar.core.monitor import bridge
+from coding_agent_status_bar.core.processes import Host
 
 
 @pytest.fixture
@@ -25,7 +26,22 @@ def snapshot(tmp_path, monkeypatch):
         }],
     }
     path.write_text(json.dumps(data))
+    monkeypatch.setattr(bridge, "is_reused", lambda pid, recorded: False)
+    monkeypatch.setattr(bridge, "host_app", lambda pid, recorded: Host("OpenCode", "/OpenCode.app"))
     return path, data
+
+
+def test_sessions_and_processes_know_their_host(snapshot):
+    _, data = snapshot
+    [instance] = bridge.read_bridge_instances()
+    [agent] = instance.agents
+    for item in (instance, agent):
+        assert (item.pid, item.updated, item.host) == (os.getpid(), data["updated"], "OpenCode")
+
+
+def test_another_process_with_the_same_id_is_ignored(snapshot, monkeypatch):
+    monkeypatch.setattr(bridge, "is_reused", lambda pid, recorded: True)
+    assert bridge.read_bridge_instances() == []
 
 
 @pytest.mark.parametrize("status", ["busy", "retry", "idle"])

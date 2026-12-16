@@ -17,7 +17,8 @@ make run                    # run the menu bar app from this folder
 make run-debug              # same, with debug logs printed to the terminal
 ```
 
-To test your changes as the installed app instead, run `./install.sh` again.
+To test your changes as the installed app instead, run `./install.sh` again. Launch at login only
+works there: from source, its switch is disabled.
 
 ## Project Layout
 
@@ -33,7 +34,10 @@ The whole app is these parts:
 | `integrations/launcher.m` | Native app executable that embeds Python |
 | `src/coding_agent_status_bar/core/monitor/bridge.py` | Reads snapshots into app state |
 | `src/coding_agent_status_bar/core/monitor/hooks.py` | Reads Codex, Claude Code, Cursor and Antigravity status files into app state |
-| `src/coding_agent_status_bar/core/settings.py` | Which parts of the dropdown are turned on, and saving that |
+| `src/coding_agent_status_bar/core/apps.py` | The agents in the order they're listed, and which desktop apps are installed |
+| `src/coding_agent_status_bar/core/processes.py` | Finds the app a session runs in, for clicking it |
+| `src/coding_agent_status_bar/core/settings.py` | What you chose in Settings, and saving that |
+| `src/coding_agent_status_bar/core/login_item.py` | Launch at login |
 | `src/coding_agent_status_bar/core/paths.py` | The folder shared with the plugin and the hooks |
 | `src/coding_agent_status_bar/core/models.py` | Session, tool, and state data classes |
 | `src/coding_agent_status_bar/app/` | Menu bar app: status label, icons, dropdown, polling loop |
@@ -57,7 +61,7 @@ original repository and in this repository's Git history.
 ## Tests
 
 ```sh
-make test                   # Python tests (about 500) and plugin tests
+make test                   # Python tests (about 660) and plugin tests
 make lint                   # ruff (including integrations/) and shellcheck
 ```
 
@@ -74,7 +78,9 @@ Python tests run in parallel and in random order by default.
 | `~/.config/coding-agent-status-bar/claude/*.json` | Claude Code session status written by the hooks |
 | `~/.config/coding-agent-status-bar/cursor/*.json` | Cursor chat status written by the hooks |
 | `~/.config/coding-agent-status-bar/antigravity/*.json` | Antigravity conversation status written by the hooks |
-| `~/.config/coding-agent-status-bar/settings.json` | Parts of the dropdown turned on or off in Settings |
+| `~/.config/coding-agent-status-bar/settings.json` | Your choices in Settings; what's missing has its default |
+| `~/.config/coding-agent-status-bar/no-autolaunch` | Exists while **Open when an agent starts** is off |
+| `~/Library/LaunchAgents/io.github.haoyangzhang99.CodingAgentStatusBar.plist` | Exists while **Launch at login** is on |
 
 If `XDG_CONFIG_HOME` was set when you ran `./install.sh`, the files above are in that folder instead
 of `~/.config`. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` likewise replace `~/.codex` and `~/.claude` below.
@@ -109,7 +115,7 @@ of `~/.config`. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` likewise replace `~/.codex`
   before each model call and when the agent stops.
 
 **Dropdown shows `No OpenCode instances`** (menu bar on `Agents offline` without Codex or
-Claude Code):
+Claude Code), which it does only while the OpenCode app is installed:
 - Check for fresh snapshots: `ls -l ~/.config/coding-agent-status-bar/bridge/`. Files are rewritten
   every 2 seconds while OpenCode runs.
 - If there are none, OpenCode hasn't loaded the plugin. Check that

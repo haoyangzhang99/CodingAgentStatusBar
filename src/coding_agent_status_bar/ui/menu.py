@@ -2,12 +2,15 @@
 Menu Builder - Constructs rumps menu items for Coding Agent Status Bar
 """
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Union
 
 import rumps
 
-from ..core.models import Agent, HookState, SessionStatus, State
+from ..core.models import Agent, HookState, Instance, SessionStatus, State
 
+# Gives the rumps callback for clicking a row, or None if there's no app to bring forward. It gets
+# the row's session, or the idle OpenCode process or None for a row without a session.
+OnSelect = Callable[[Union[Agent, Instance, None]], Optional[Callable]]
 
 # NSMenuItemImageVisibilityVisible (macOS 27), for PyObjC versions that don't define it.
 IMAGE_VISIBLE = 1
@@ -15,6 +18,9 @@ IMAGE_VISIBLE = 1
 # Truncation limits for menu items
 TITLE_MAX_LENGTH = 40
 TOOL_ARG_MAX_LENGTH = 30
+
+# Lines a row without an icon up with the title of the session above it.
+DETAIL_INDENT = 2
 
 
 def tint_yellow(image: Any, size: tuple) -> Any:
@@ -37,8 +43,23 @@ def tint_yellow(image: Any, size: tuple) -> Any:
     return colored
 
 
-def set_menu_symbol(item: Any, symbol: str) -> None:
-    """Give a menu item a monochrome SF Symbol that adapts to light/dark menus."""
+def section_header(title: str) -> rumps.MenuItem:
+    """A label above a group of rows, in the style macOS uses for that."""
+    # Without a callback, rumps shows it as a disabled item, which is the style before macOS 14.
+    item = rumps.MenuItem(title)
+    try:
+        import AppKit
+
+        if AppKit.NSMenuItem.respondsToSelector_("sectionHeaderWithTitle:"):
+            item._menuitem = AppKit.NSMenuItem.sectionHeaderWithTitle_(title)
+    except Exception:
+        pass
+    return item
+
+
+def set_menu_symbol(item: Any, symbol: str, attention: bool = False) -> None:
+    """Give a menu item a monochrome SF Symbol that adapts to light/dark menus, or a yellow one
+    if it needs you."""
     item.symbol_name = symbol
     try:
         import AppKit
@@ -49,7 +70,7 @@ def set_menu_symbol(item: Any, symbol: str) -> None:
         if image is None:
             return
         image.setTemplate_(True)
-        item._menuitem.setImage_(image)
+        item._menuitem.setImage_(tint_yellow(image, image.size()) if attention else image)
         # From macOS 27, AppKit hides menu item images in apps built with its SDK, as
         # install.sh builds this one, unless an item asks for its image to be shown.
         if item._menuitem.respondsToSelector_("setPreferredImageVisibility:"):
@@ -76,7 +97,7 @@ def truncate_with_tooltip(
 ) -> rumps.MenuItem:
     """Create a menu item, adding a tooltip with the full text if truncated."""
     is_truncated = len(text) > max_length
-    display_text = text[: max_length - 3] + "..." if is_truncated else text
+    display_text = text[: max_length - 1] + "…" if is_truncated else text
 
     item = rumps.MenuItem(f"{prefix}{display_text}", callback=callback)
     if is_truncated:
@@ -104,17 +125,16 @@ class MenuBuilder:
         self._port_names_limit = port_names_limit
 
     def build_dynamic_items(
-        self, state: Optional[State], on_select: Optional[Callable] = None
+        self, state: Optional[State], on_select: Optional[OnSelect] = None
     ) -> list:
         """Build the OpenCode section: a header, then every OpenCode process and its
         recent sessions.
 
         Args:
             state: Current application state
-            on_select: rumps callback for clicking a session row
+            on_select: Gives the callback for clicking a row
         """
-        # Without a callback, rumps shows the header as a disabled label.
-        items: list = [rumps.MenuItem("OpenCode")]
+        items: list = [section_header("OpenCode")]
 
         if state is None or not state.connected:
             items.append(rumps.MenuItem("No OpenCode instances"))
@@ -158,7 +178,9 @@ class MenuBuilder:
             if not main_agents and not orphans:
                 cached_name = self._port_names.get(instance.port)
                 idle_title = f"{cached_name} (idle)" if cached_name else "OpenCode idle"
-                idle_item = rumps.MenuItem(idle_title, callback=on_select)
+                idle_item = rumps.MenuItem(
+                    idle_title, callback=on_select(instance) if on_select else None
+                )
                 set_menu_symbol(idle_item, "moon.zzz")
                 items.append(idle_item)
 
@@ -168,7 +190,7 @@ class MenuBuilder:
         self,
         state: Optional[HookState],
         app_name: str,
-        on_select: Optional[Callable] = None,
+        on_select: Optional[OnSelect] = None,
     ) -> list:
         """Build the section for an app reported by hooks: a header and its recent
         sessions, or nothing while the app isn't running.
@@ -176,14 +198,15 @@ class MenuBuilder:
         Args:
             state: Current state of the app
             app_name: Header and label text, such as "Codex"
-            on_select: rumps callback for clicking a session row
+            on_select: Gives the callback for clicking a row
         """
         if state is None or not state.running:
             return []
-        # Without a callback, rumps shows the header as a disabled label.
-        items: list = [rumps.MenuItem(app_name)]
+        items: list = [section_header(app_name)]
         if not state.sessions:
-            idle_item = rumps.MenuItem(f"{app_name} idle", callback=on_select)
+            idle_item = rumps.MenuItem(
+                f"{app_name} idle", callback=on_select(None) if on_select else None
+            )
             set_menu_symbol(idle_item, "moon.zzz")
             items.append(idle_item)
         for session in state.sessions:
@@ -194,16 +217,17 @@ class MenuBuilder:
         self,
         agent: Agent,
         indent: int,
-        on_select: Optional[Callable] = None,
+        on_select: Optional[OnSelect] = None,
         app_name: str = "OpenCode",
     ) -> list:
         """Build the row for one session, plus rows for what it's waiting on.
 
         Symbols match the menu bar: terminal = working, checkmark = done,
-        question mark = waiting for an answer, hand = waiting for approval.
+        question mark = waiting for an answer, hand = waiting for approval. The rows below it have
+        none, so only the session's own icon says how it's doing.
         """
         items = []
-        approval = any(tool.may_need_permission for tool in agent.tools)
+        approval = agent.needs_approval
 
         if indent > 0:
             # Sub-agents: filled circle while working; rows are not clickable
@@ -218,12 +242,18 @@ class MenuBuilder:
                 symbol = "terminal"
             else:
                 symbol = "checkmark.circle"
-            callback = on_select
+            callback = on_select(agent) if on_select else None
 
-        agent_item = truncate_with_tooltip(
-            display_title(agent), TITLE_MAX_LENGTH, callback=callback
+        title = display_title(agent)
+        agent_item = truncate_with_tooltip(title, TITLE_MAX_LENGTH, callback=callback)
+        if callback is not None and agent.host:
+            brings = f"Brings {agent.host} to the front"
+            agent_item._menuitem.setToolTip_(
+                f"{title}\n\n{brings}" if len(title) > TITLE_MAX_LENGTH else brings
+            )
+        set_menu_symbol(
+            agent_item, symbol, attention=approval or agent.has_pending_ask_user
         )
-        set_menu_symbol(agent_item, symbol)
         set_menu_indent(agent_item, indent)
         items.append(agent_item)
 
@@ -231,15 +261,13 @@ class MenuBuilder:
             if not tool.may_need_permission:
                 continue
             item = truncate_with_tooltip(tool.name, TOOL_ARG_MAX_LENGTH)
-            set_menu_symbol(item, "hand.raised")
-            set_menu_indent(item, indent + 1)
+            set_menu_indent(item, indent + DETAIL_INDENT)
             item._menuitem.setToolTip_(f"{app_name} is waiting for you to approve a request")
             items.append(item)
 
         if agent.has_pending_ask_user and agent.ask_user_title:
             item = truncate_with_tooltip(agent.ask_user_title, TITLE_MAX_LENGTH)
-            set_menu_symbol(item, "text.bubble")
-            set_menu_indent(item, indent + 1)
+            set_menu_indent(item, indent + DETAIL_INDENT)
             item._menuitem.setToolTip_(
                 f"Awaiting user response\n\n{agent.ask_user_title}"
             )
