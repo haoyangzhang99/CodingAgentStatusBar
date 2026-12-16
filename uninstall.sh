@@ -1,6 +1,7 @@
 #!/bin/bash
-# Remove Coding Agent Status Bar's app, login item, plugin, Codex, Claude Code, Cursor and
-# Antigravity hooks, and status files.
+# Remove Coding Agent Status Bar: the app, its files in ~/.local/share/coding-agent-status-bar, its
+# login item, its Claude Code, Codex, Antigravity and Cursor hooks, its OpenCode plugin and status
+# files. Works from the project folder and from the installed copy.
 set -euo pipefail
 
 APP_NAME="Coding Agent Status Bar"
@@ -14,22 +15,31 @@ case "${XDG_CONFIG_HOME:-}" in
     *) CONFIG_HOME="$DEFAULT_CONFIG_HOME" ;;
 esac
 MARKER="Installed by Coding Agent Status Bar"
-CONFIG_DIR="$CONFIG_HOME/coding-agent-status-bar"
 # Before XDG_CONFIG_HOME was read, everything went to ~/.config, so clean up both.
 CONFIG_HOMES=("$CONFIG_HOME")
 [ "$CONFIG_HOME" = "$DEFAULT_CONFIG_HOME" ] || CONFIG_HOMES+=("$DEFAULT_CONFIG_HOME")
+# The same for $XDG_DATA_HOME, where the app's own files are.
+DEFAULT_DATA_HOME="$HOME/.local/share"
+case "${XDG_DATA_HOME:-}" in
+    /*) DATA_HOME="${XDG_DATA_HOME%/}" ;;
+    *) DATA_HOME="$DEFAULT_DATA_HOME" ;;
+esac
+DATA_HOMES=("$DATA_HOME")
+[ "$DATA_HOME" = "$DEFAULT_DATA_HOME" ] || DATA_HOMES+=("$DEFAULT_DATA_HOME")
 LOG_DIR="$HOME/Library/Logs/CodingAgentStatusBar"
 LOGIN_ITEM="$HOME/Library/LaunchAgents/io.github.haoyangzhang99.CodingAgentStatusBar.plist"
 PURGE=0
+PLUGIN_REMOVED=0
 
 usage() {
     cat <<EOF
-Usage: ./uninstall.sh [--purge]
+Usage: uninstall.sh [--purge]
 
-Removes "$APP_NAME.app", its login item, the OpenCode plugin, the Codex, Claude Code,
-Cursor and Antigravity hooks, and live status files.
+Removes "$APP_NAME.app", its files in ~/.local/share/coding-agent-status-bar,
+its login item, the Claude Code, Codex, Antigravity and Cursor hooks, the OpenCode
+plugin, and status files. Your settings and the logs stay.
 
-  --purge   Also delete logs and this folder's .venv.
+  --purge   Also delete your settings and the logs.
 EOF
 }
 
@@ -51,6 +61,8 @@ if [ -d "$APP" ]; then
     rm -rf "$APP"
     echo "Removed $APP"
 fi
+# Left by an install that was stopped at once.
+rm -rf "$HOME/Applications/.$EXEC_NAME-previous-".*.app
 
 # Launch at login, if you turned it on in Settings.
 if [ -e "$LOGIN_ITEM" ]; then
@@ -58,11 +70,15 @@ if [ -e "$LOGIN_ITEM" ]; then
     echo "Removed $LOGIN_ITEM"
 fi
 
+# The menu bar library makes this folder and leaves it empty.
+rmdir "$HOME/Library/Application Support/$APP_NAME" 2>/dev/null || true
+
 for config_home in "${CONFIG_HOMES[@]}"; do
     PLUGIN="$config_home/opencode/plugins/coding-agent-status-bar.js"
     if [ -e "$PLUGIN" ]; then
         if grep -q "$MARKER" "$PLUGIN"; then
             rm -f "$PLUGIN"
+            PLUGIN_REMOVED=1
             echo "Removed $PLUGIN"
         else
             echo "Left $PLUGIN in place: it was not created by install.sh." >&2
@@ -70,16 +86,25 @@ for config_home in "${CONFIG_HOMES[@]}"; do
     fi
 done
 
-PY="$REPO/.venv/bin/python"
-[ -x "$PY" ] || PY=python3
-"$PY" "$REPO/integrations/coding-agent-status-bar-codex.py" uninstall ||
-    echo "Could not remove the Codex hooks from ${CODEX_HOME:-~/.codex}/hooks.json; remove them yourself." >&2
-"$PY" "$REPO/integrations/coding-agent-status-bar-claude.py" uninstall ||
-    echo "Could not remove the Claude Code hooks from ${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json; remove them yourself." >&2
-"$PY" "$REPO/integrations/coding-agent-status-bar-cursor.py" uninstall ||
-    echo "Could not remove the Cursor hooks from ~/.cursor/hooks.json; remove them yourself." >&2
-"$PY" "$REPO/integrations/coding-agent-status-bar-antigravity.py" uninstall ||
-    echo "Could not remove the Antigravity hooks from ~/.gemini/config/hooks.json; remove them yourself." >&2
+PY=python3
+for folder in "$REPO" "$DEFAULT_DATA_HOME/coding-agent-status-bar" "$DATA_HOME/coding-agent-status-bar"; do
+    if [ -x "$folder/.venv/bin/python" ]; then PY="$folder/.venv/bin/python"; fi
+done
+# Usage: remove_hooks <name> <script> <file they're in>
+remove_hooks() {
+    "$PY" "$REPO/integrations/coding-agent-status-bar-$2.py" uninstall ||
+        echo "Could not remove the $1 hooks from $3; remove them yourself." >&2
+}
+remove_hooks "Claude Code" claude "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+# Other profiles, such as ~/.claude-work.
+for file in "$HOME"/.claude*/settings.json; do
+    if grep -qs "status-bar-claude\.py" "$file"; then
+        CLAUDE_CONFIG_DIR="$(dirname "$file")" remove_hooks "Claude Code" claude "$file"
+    fi
+done
+remove_hooks Codex codex "${CODEX_HOME:-$HOME/.codex}/hooks.json"
+remove_hooks Antigravity antigravity "$HOME/.gemini/config/hooks.json"
+remove_hooks Cursor cursor "$HOME/.cursor/hooks.json"
 
 # The last two are from versions that showed subscription usage.
 for config_home in "${CONFIG_HOMES[@]}"; do
@@ -89,17 +114,29 @@ for config_home in "${CONFIG_HOMES[@]}"; do
 done
 
 if [ "$PURGE" = 1 ]; then
-    # Logs from before the app was renamed from OpenCode Status Bar.
     for config_home in "${CONFIG_HOMES[@]}"; do
         rm -rf "$config_home/coding-agent-status-bar"
     done
-    rm -rf "$LOG_DIR" "$HOME/Library/Logs/OpenCodeStatusBar" "$REPO/.venv"
-    echo "Removed logs and $REPO/.venv"
+    # The second one is from before the app was renamed from OpenCode Status Bar.
+    rm -rf "$LOG_DIR" "$HOME/Library/Logs/OpenCodeStatusBar"
+    echo "Removed your settings and the logs"
 fi
 
-cat <<EOF
+# Last, since this script may be in there.
+for data_home in "${DATA_HOMES[@]}"; do
+    # The hidden ones are left by an install that was killed.
+    for folder in "$data_home/coding-agent-status-bar" "$data_home"/.coding-agent-status-bar.??????; do
+        if [ -d "$folder" ]; then
+            rm -rf "$folder"
+            echo "Removed $folder"
+        fi
+    done
+done
 
-Done. Quit and reopen OpenCode to unload the plugin; until then it keeps
-writing status files to $CONFIG_DIR/bridge.
-This project folder was left in place; delete it yourself if you no longer need it.
-EOF
+printf '\nDone.\n'
+if [ "$PLUGIN_REMOVED" = 1 ]; then
+    echo "Quit and reopen OpenCode to unload the plugin; until then it keeps writing status files."
+fi
+case "$REPO" in
+    */Cellar/*) echo "To remove the Homebrew package too, run: brew uninstall coding-agent-status-bar" ;;
+esac

@@ -1,0 +1,44 @@
+name: Something doesn't work
+description: A wrong or missing status, an install problem, or a crash
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: The [troubleshooting section](https://github.com/haoyangzhang99/CodingAgentStatusBar#troubleshooting) covers the usual causes.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be reproduced?
+      placeholder: |
+        1. Start a Claude Code session in Terminal
+        2. …
+  - type: dropdown
+    id: agents
+    attributes:
+      label: Which agents is it about?
+      multiple: true
+      options: [Claude Code, Codex, Antigravity, Cursor, OpenCode, None in particular]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Of macOS, of this app (select it in Finder, then File > Get Info), and of the agent.
+      placeholder: macOS 26.2, app 1.0.0, Claude Code 2.1
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        The end of coding-agent-status-bar.log and launcher.log in ~/Library/Logs/CodingAgentStatusBar.
+        Error messages can contain paths with your user name, so read them before posting.
+      render: text

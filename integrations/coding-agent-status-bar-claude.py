@@ -17,6 +17,9 @@ then `statusline` does nothing. Uses the standard library only, so it can run wi
 `python -I -S`.
 """
 
+# So uninstall.sh can fall back to the Python that comes with macOS, which is older.
+from __future__ import annotations
+
 import json
 import os
 import shlex

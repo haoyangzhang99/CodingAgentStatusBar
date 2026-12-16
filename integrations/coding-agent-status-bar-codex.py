@@ -13,6 +13,9 @@ default), leaving other hooks untouched. Uses the standard library only, so Code
 `python -I -S`.
 """
 
+# So uninstall.sh can fall back to the Python that comes with macOS, which is older.
+from __future__ import annotations
+
 import json
 import os
 import shlex
@@ -275,7 +278,7 @@ def install() -> int:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     hooks = config["hooks"]
-    changed = False
+    changed = replaced = False
     for event in EVENTS:
         groups = hooks.get(event, [])
         mine = [g for g in groups if any(is_ours(h) for h in g.get("hooks", []))]
@@ -284,10 +287,16 @@ def install() -> int:
         # Append, so the positions (and trust) of existing hooks stay the same.
         hooks[event] = without_ours(groups) + [our_group(event)]
         changed = True
+        replaced = replaced or bool(mine)
     if changed:
         save_hooks(HOOKS_FILE, config)
-        print(f"Added the Codex hooks to {HOOKS_FILE}.")
-        print("Codex skips new hooks until you trust them: in Codex, run /hooks and trust them.")
+        if replaced:
+            print(f"Updated the Codex hooks in {HOOKS_FILE}.")
+            print("Their commands changed, so Codex skips them until you trust them again: "
+                  "in Codex, run /hooks and trust them.")
+        else:
+            print(f"Added the Codex hooks to {HOOKS_FILE}.")
+            print("Codex skips new hooks until you trust them: in Codex, run /hooks and trust them.")
     else:
         print(f"The Codex hooks in {HOOKS_FILE} are up to date.")
     return 0

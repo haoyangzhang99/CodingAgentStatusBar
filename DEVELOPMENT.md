@@ -17,8 +17,20 @@ make run                    # run the menu bar app from this folder
 make run-debug              # same, with debug logs printed to the terminal
 ```
 
-To test your changes as the installed app instead, run `./install.sh` again. Launch at login and
-notifications only work there: from source, their switches are disabled.
+The app then shows the same sessions as the installed one, since the hooks write to the same files.
+Launch at login and notifications only work in the installed app: from source, their switches are disabled.
+
+The hooks and the OpenCode plugin run from the installed copy in
+`~/.local/share/coding-agent-status-bar`, not from this folder. To try a change to them:
+
+```sh
+make dev-hooks              # the agents run the hook scripts in this folder
+make install                # install this version: app, hooks and plugin, from its own copy again
+```
+
+Codex asks you to trust the hooks again after either one, since their commands change. For the plugin,
+change the path in `~/.config/opencode/plugins/coding-agent-status-bar.js` to this folder's
+`integrations/`, and restart OpenCode.
 
 ## Project Layout
 
@@ -47,7 +59,8 @@ The whole app is these parts:
 | `src/coding_agent_status_bar/ui/notifications.py` | Sends macOS notifications and knows whether they're allowed |
 | `src/coding_agent_status_bar/utils/logger.py` | Logging |
 | `tools/pycode/` | Code navigation and quality CLI for development (see `.opencode/AGENTS.md`) |
-| `install.sh`, `uninstall.sh` | Build, install, and remove the app and plugin |
+| `install.sh`, `uninstall.sh` | Copy, build, install, and remove everything |
+| `packaging/homebrew/` | The Homebrew formula, published from here to `haoyangzhang99/homebrew-tap` |
 | `assets/make_icon.py` | Draws the app icon; run `uv run python assets/make_icon.py` to regenerate `AppIcon.png` and `AppIcon.icns` |
 
 How the plugin, snapshots, and launcher fit together is described in
@@ -63,11 +76,21 @@ original repository and in this repository's Git history.
 ## Tests
 
 ```sh
-make test                   # Python tests (about 740) and plugin tests
+make test                   # Python tests and plugin tests
 make lint                   # ruff (including integrations/) and shellcheck
 ```
 
-Python tests run in parallel and in random order by default.
+Python tests run in parallel and in random order by default. `test_install.py` really installs the app,
+each time in a temporary home folder and without opening it. To try that by hand, never use your own:
+
+```sh
+env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u CLAUDE_CONFIG_DIR -u CODEX_HOME \
+    UV_CACHE_DIR="$(uv cache dir)" UV_PYTHON_INSTALL_DIR="$(uv python dir)" \
+    HOME="$(mktemp -d)" ./install.sh --no-launch
+```
+
+The same checks run on GitHub for every pull request (`.github/workflows/ci.yml`), which also installs
+the app through the Homebrew formula.
 
 ## Debugging
 
@@ -75,6 +98,7 @@ Python tests run in parallel and in random order by default.
 |---|---|
 | `~/Library/Logs/CodingAgentStatusBar/coding-agent-status-bar.log` | Startup, each status change, errors |
 | `~/Library/Logs/CodingAgentStatusBar/launcher.log` | Python startup errors from the native launcher; past 1 MB it moves to `launcher.log.1` at the next start |
+| `~/.local/share/coding-agent-status-bar/` | What the installed app, hooks and plugin run from |
 | `~/.config/coding-agent-status-bar/bridge/*.json` | Live snapshots written by the plugin |
 | `~/.config/coding-agent-status-bar/codex/*.json` | Codex session status written by the hooks |
 | `~/.config/coding-agent-status-bar/claude/*.json` | Claude Code session status written by the hooks |
@@ -85,7 +109,7 @@ Python tests run in parallel and in random order by default.
 | `~/Library/LaunchAgents/io.github.haoyangzhang99.CodingAgentStatusBar.plist` | Exists while **Launch at login** is on |
 
 If `XDG_CONFIG_HOME` was set when you ran `./install.sh`, the files above are in that folder instead
-of `~/.config`. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` likewise replace `~/.codex` and `~/.claude` below.
+of `~/.config`; `XDG_DATA_HOME` does the same for `~/.local/share`. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` likewise replace `~/.codex` and `~/.claude` below.
 
 **No Codex status:**
 - Check that `~/.codex/hooks.json` has hooks running `coding-agent-status-bar-codex.py`; if not, run
@@ -132,10 +156,23 @@ Claude Code), which it does only while the OpenCode app is installed:
 ## Making Changes
 
 - After changing Python code, restart the app. After changing the plugin, restart OpenCode.
-  Changes to the Codex hook script apply on the next Codex event; changes to the hook commands
-  need `./install.sh` and trusting them again in Codex's `/hooks`. The Claude Code, Cursor and
+  After `make dev-hooks`, changes to the Codex hook script apply on the next Codex event; changes to the hook commands
+  need `make install` and trusting them again in Codex's `/hooks`. The Claude Code, Cursor and
   Antigravity hook scripts work the same way, without the trust step.
 - Keep the app free of network access and the plugin free of prompts, messages, tool arguments,
   and credentials. `README.md`'s Privacy section documents those promises.
 - Update the snapshot format in `integrations/README.md` if you change it, and keep the plugin
   and `bridge.py` compatible, since users may update one before restarting the other.
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and `package.json`, run `uv lock`, and add it to `CHANGELOG.md`.
+   Merge that.
+2. Tag the merged commit and push the tag: `git tag v1.0.0 && git push origin v1.0.0`. Then create the
+   GitHub release from it.
+3. Get the checksum of the archive GitHub made for the tag:
+   `curl -fsSL https://github.com/haoyangzhang99/CodingAgentStatusBar/archive/refs/tags/v1.0.0.tar.gz | shasum -a 256`
+4. Put the new `url` and `sha256` in `packaging/homebrew/coding-agent-status-bar.rb`, without the comment
+   about the placeholder, and copy it to `Formula/` in `haoyangzhang99/homebrew-tap`.
+5. Check it from there: `brew install haoyangzhang99/tap/coding-agent-status-bar`,
+   `brew test coding-agent-status-bar` and `brew audit --strict --online haoyangzhang99/tap/coding-agent-status-bar`.

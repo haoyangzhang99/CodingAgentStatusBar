@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      # The app embeds uv's own Python, so test with that rather than the runner's.
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: uv sync --locked
+      - name: ruff and shellcheck
+        run: make lint
+      - name: pytest
+        run: uv run pytest tests/ -q
+      - name: node --test
+        run: node --test --experimental-test-module-mocks tests/*.test.mjs
+
+  homebrew:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      FORMULA: local/check/coding-agent-status-bar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the formula
+        run: |
+          brew update --quiet
+          brew tap-new --no-git local/check
+          cp packaging/homebrew/coding-agent-status-bar.rb "$(brew --repository local/check)/Formula/"
+          brew trust local/check
+          brew style local/check
+          brew audit --strict --formula "$FORMULA"
+      - name: Install this commit with it
+        run: |
+          git archive --prefix=CodingAgentStatusBar/ -o "$RUNNER_TEMP/v1.0.0.tar.gz" HEAD
+          sum="$(shasum -a 256 "$RUNNER_TEMP/v1.0.0.tar.gz" | cut -d' ' -f1)"
+          sed -i '' -e "s|^  url .*|  url \"file://$RUNNER_TEMP/v1.0.0.tar.gz\"|" \
+            -e "s|^  sha256 .*|  sha256 \"$sum\"|" \
+            "$(brew --repository local/check)/Formula/coding-agent-status-bar.rb"
+          brew install --build-from-source "$FORMULA"
+          brew test "$FORMULA"
+      - name: Set up and remove the app
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME/.claude"
+          coding-agent-status-bar-install --no-launch
+          "$HOME/Applications/Coding Agent Status Bar.app/Contents/MacOS/CodingAgentStatusBar" --check
+          grep -q "$HOME/.local/share/coding-agent-status-bar" "$HOME/.claude/settings.json"
+          coding-agent-status-bar-uninstall --purge
+          test ! -e "$HOME/.local/share/coding-agent-status-bar"

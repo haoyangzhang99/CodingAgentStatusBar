@@ -190,9 +190,17 @@ class TestInstall:
     def test_updates_hooks_installed_without_the_guard(self, home):
         old = {"type": "command", "command": f"{sys.executable} -I -S {SCRIPT} prompt", "timeout": 3}
         self.write(home, {"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}})
-        assert "Added" in run(home, "install").stdout
+        # Codex stops trusting a hook whose command changed, so say that it must be trusted again.
+        output = run(home, "install").stdout
+        assert "Updated" in output and "trust them again" in output
         commands = [h["command"] for g in self.read(home)["hooks"]["UserPromptSubmit"] for h in g["hooks"]]
         assert commands == [f"{sys.executable} -I -S {SCRIPT} prompt || true"]
+
+    def test_new_hooks_are_added_rather_than_updated(self, home):
+        self.write(home, {"hooks": {}})
+        output = run(home, "install").stdout
+        assert "Added" in output and "again" not in output
+        assert "up to date" in run(home, "install").stdout
 
     # A moved folder, or hooks installed before the app was renamed from OpenCode Status Bar.
     @pytest.mark.parametrize("name", ["coding-agent-status-bar-codex.py", "opencode-status-bar-codex.py"])

@@ -16,6 +16,9 @@ tool run (it needs no approval), so Antigravity behaves as before.
 it can run with `python -I -S`.
 """
 
+# So uninstall.sh can fall back to the Python that comes with macOS, which is older.
+from __future__ import annotations
+
 import json
 import os
 import shlex

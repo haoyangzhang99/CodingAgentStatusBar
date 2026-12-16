@@ -1,14 +1,15 @@
 # Coding Agent Status Bar - Makefile
 
-.PHONY: help install uninstall run run-debug test coverage coverage-html lint clean
+.PHONY: help install uninstall run run-debug dev-hooks test coverage coverage-html lint clean
 
 help:
 	@echo "Coding Agent Status Bar"
 	@echo ""
-	@echo "  make install        Build and install the app and OpenCode plugin"
-	@echo "  make uninstall      Remove the app and OpenCode plugin"
+	@echo "  make install        Install this version of the app and its hooks"
+	@echo "  make uninstall      Remove the app and its hooks"
 	@echo "  make run            Run the menu bar app from this folder"
 	@echo "  make run-debug      Same, with debug logs printed to the terminal"
+	@echo "  make dev-hooks      Run the agents' hooks from this folder; make install undoes it"
 	@echo "  make test           Run the Python and plugin tests"
 	@echo "  make coverage       Python tests with a coverage report"
 	@echo "  make coverage-html  Same, as HTML"
@@ -26,6 +27,11 @@ run:
 
 run-debug:
 	@STATUS_BAR_DEBUG=1 STATUS_BAR_LOG_LEVEL=DEBUG uv run python -c "from coding_agent_status_bar.app import main; main()"
+
+dev-hooks:
+	@for agent in claude codex antigravity cursor; do \
+		uv run python integrations/coding-agent-status-bar-$$agent.py install || exit 1; \
+	done
 
 test:
 	@uv run pytest tests/ -q
