@@ -63,7 +63,8 @@ function statusBarBridge(ctx) {
   const controller = new AbortController();
   const signal = controller.signal;
   // id -> { title, parentID?, status, questions, permissions, lastActive }
-  // A new session is "ready", which the snapshot leaves out, until it does something.
+  // A session starts as "ready", which the snapshot leaves out, until it works, asks for
+  // something or finishes. Other events, such as a rename, don't make it "Done".
   const sessions = new Map();
   // id -> Promise resolving to true (this directory), false (elsewhere) or undefined (unknown yet).
   const owners = new Map();
@@ -73,10 +74,10 @@ function statusBarBridge(ctx) {
   let writing;
   let cleanup;
 
-  function track(id, info, status = "idle") {
+  function track(id, info) {
     let session = sessions.get(id);
     if (!session) {
-      session = { title: "", status, questions: new Set(), permissions: new Set(), lastActive: Date.now() };
+      session = { title: "", status: "ready", questions: new Set(), permissions: new Set(), lastActive: Date.now() };
       sessions.set(id, session);
     }
     if (typeof info?.title === "string") session.title = info.title;
@@ -129,7 +130,7 @@ function statusBarBridge(ctx) {
     return remember(id, lookup);
   }
 
-  // Being idle doesn't make a session that never ran "Done".
+  // Idle only means finished for a session that was seen working.
   function settle(session) {
     if (session.status !== "ready") session.status = "idle";
   }
@@ -143,7 +144,7 @@ function statusBarBridge(ctx) {
     if (event.type === "session.created") {
       if (data.location?.directory !== directory) return forget(id);
       remember(id, Promise.resolve(true));
-      return void track(id, data, "ready");
+      return void track(id, data);
     }
     let location = event.location;
     if (event.type === "session.moved") {
@@ -154,7 +155,7 @@ function statusBarBridge(ctx) {
     if (await owned(id, location) !== true || disposed) return;
     const session = track(id);
     session.lastActive = Date.now();
-    // A session that asks you something is no longer new.
+    // A session that asks you something is listed even if it wasn't seen working.
     if (session.status === "ready" && ["permission.asked", "form.created"].includes(event.type)) session.status = "idle";
     switch (event.type) {
       case "session.renamed":

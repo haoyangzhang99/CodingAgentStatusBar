@@ -224,6 +224,23 @@ if (!process.env.MONITOR_PLUGIN_TEST_CHILD) {
     assert.deepEqual(state.lookups, []);
   });
 
+  test("a session that comes back without working isn't Done", async (t) => {
+    const { stream } = await setup(t, directory, { unused: { title: "Unused" }, old: { title: "Old" } });
+    const quiet = (id) => [
+      event("session.renamed", { sessionID: id, title: "Renamed" }),
+      event("session.status", { sessionID: id, status: { type: "idle" } }),
+      event("session.idle", { sessionID: id }),
+    ];
+    await send(t, stream, created("unused"), created("old"), event("session.execution.succeeded", { sessionID: "old" }));
+    assert.deepEqual((await snapshot()).sessions.map((s) => s.id), ["old"]);
+    // Both leave the list for good after a minute, until one works again.
+    await advance(t, 61_000);
+    await send(t, stream, ...quiet("unused"), ...quiet("old"));
+    assert.deepEqual((await snapshot()).sessions, []);
+    await send(t, stream, event("session.execution.succeeded", { sessionID: "unused" }));
+    assert.deepEqual((await snapshot()).sessions.map((s) => [s.id, s.status]), [["unused", "idle"]]);
+  });
+
   test("a new session that needs you is listed, with a status the app accepts", async (t) => {
     const { stream } = await setup(t);
     await send(t, stream, created("s"), event("permission.asked", { id: "p", sessionID: "s", action: "x", resources: [] }));

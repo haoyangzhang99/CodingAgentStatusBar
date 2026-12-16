@@ -38,8 +38,8 @@ project directory the plugin follows OpenCode's event stream (`ctx.event.subscri
 
 Every 2 seconds it writes `~/.config/coding-agent-status-bar/bridge/<pid>-<sha256(directory)>.json`
 atomically, with file mode `0600` in a `0700` directory. Idle sessions stay listed for 60 seconds
-after their last event. A session that was just created isn't listed until it runs or asks for
-something, so a new empty chat doesn't show as `Done`.
+after their last event. A session isn't listed until it runs, asks for something or finishes
+a run, so a new empty chat, or an old one you rename, doesn't show as `Done`.
 
 Snapshot format:
 
