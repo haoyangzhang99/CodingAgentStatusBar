@@ -228,7 +228,9 @@ def handle(event: str, payload: dict) -> None:
             if previous.get("status") != "idle":
                 write("ready")
         elif kind == "permission_prompt":
-            write("busy", True, question, asked)
+            # Sent a few seconds after the request, so it can arrive once the turn is already over.
+            if previous.get("status") != "idle":
+                write("busy", True, question, asked)
         elif kind in ("elicitation_dialog", "elicitation_url_dialog"):
             write("busy", permission, True)
     elif event == "stop":

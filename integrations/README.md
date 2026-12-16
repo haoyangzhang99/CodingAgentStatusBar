@@ -140,7 +140,7 @@ waits for an answer, and `"asked"`, when it last asked you for something in the 
 | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `prompt`, `post` | `busy`, approval and question cleared |
 | `PreToolUse` | `pre` | `busy`, keeping a pending approval or question; `AskUserQuestion` sets the question |
 | `PermissionRequest` | `permission` | `busy`, waiting for approval (or for an answer, for `AskUserQuestion`) |
-| `Notification` | `notify` | `permission_prompt`: waiting for approval; `elicitation_dialog`, `elicitation_url_dialog`: waiting for an answer; `idle_prompt`: `ready` unless the turn already finished |
+| `Notification` | `notify` | `permission_prompt`: waiting for approval, unless the turn already finished; `elicitation_dialog`, `elicitation_url_dialog`: waiting for an answer; `idle_prompt`: `ready` unless the turn already finished |
 | `Stop`, `StopFailure` | `stop` | `idle` |
 | `SessionEnd` | `end` | Deleted |
 

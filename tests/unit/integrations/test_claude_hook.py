@@ -153,10 +153,12 @@ class TestEvents:
         run(home, "notify", payload=notify("idle_prompt"))
         assert flags(home) == ("ready", False, False)
 
-    def test_idle_notification_keeps_a_finished_turn(self, home):
+    @pytest.mark.parametrize("kind", ["idle_prompt", "permission_prompt"])
+    def test_late_notification_keeps_a_finished_turn(self, home, kind):
+        run(home, "permission", payload=PAYLOAD)
         run(home, "stop", payload=PAYLOAD)
         before = status(home)
-        run(home, "notify", payload=notify("idle_prompt"))
+        run(home, "notify", payload=notify(kind))
         assert status(home) == before
 
     def test_failed_turn_ends_like_stop(self, home):
