@@ -15,6 +15,10 @@ from ..processes import host_app, is_reused
 DONE_RETENTION = 60_000
 # Some turns end without an event, so a session working this long without one is idle.
 STALE_BUSY = 15 * 60_000
+# A tool call can run for a long time with no event, such as a long build or render, so a session
+# with one in flight keeps working longer. Not forever: a tool you interrupt can end without an
+# event, and in a session that stays open nothing else may ever say it stopped.
+STALE_TOOL = 3 * 60 * 60_000
 
 
 def app_running(bundle_id: str) -> bool:
@@ -58,6 +62,8 @@ def read_hook_state(app: App) -> HookState:
             status, permission = data["status"], data["permission"]
             # Codex and Cursor can't report questions, so their files have no "question".
             question = data.get("question", False)
+            # Whether a tool call has started and not finished; older files don't say.
+            tool = data.get("tool", False)
             # Without it, as for Codex, the request itself was the last thing written.
             asked = data.get("asked", updated)
             if (
@@ -72,6 +78,7 @@ def read_hook_state(app: App) -> HookState:
                 or status not in ("ready", "busy", "idle")
                 or type(permission) is not bool
                 or type(question) is not bool
+                or type(tool) is not bool
             ):
                 continue
             # Sessions of a process that has exited are over.
@@ -83,7 +90,9 @@ def read_hook_state(app: App) -> HookState:
         live = True
         age = max(0, now - updated)
         # Waiting for you can take as long as you're away; working can't.
-        if status == "busy" and not (permission or question) and age > STALE_BUSY:
+        if status == "busy" and not (permission or question) and age > (
+            STALE_TOOL if tool else STALE_BUSY
+        ):
             status = "idle"
         if status == "ready" or (status == "idle" and age > DONE_RETENTION):
             continue

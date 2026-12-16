@@ -5,8 +5,9 @@ Codex runs this script on its lifecycle events, with the event's JSON on stdin:
     python coding-agent-status-bar-codex.py <start|prompt|tool|permission|stop|end>
 
 Each Codex session gets one status file in ~/.config/coding-agent-status-bar/codex/ holding only
-its status, project folder, Codex's process ID and a timestamp: never prompts, messages, tool
-names, tool arguments or output. Hooks never print or block, so Codex behaves as before.
+its status, whether a tool is running, project folder, Codex's process ID and a timestamp: never
+prompts, messages, tool names, tool arguments or output. Hooks never print or block, so Codex
+behaves as before.
 
 `install` and `uninstall` add or remove these hooks in hooks.json in $CODEX_HOME (~/.codex by
 default), leaving other hooks untouched. Uses the standard library only, so Codex can run it with
@@ -106,7 +107,9 @@ def recorded_pid(path: Path) -> object:
         return None
 
 
-def write_status(path: Path, payload: dict, pid: int, status: str, permission: bool) -> None:
+def write_status(
+    path: Path, payload: dict, pid: int, status: str, permission: bool, tool: bool = False
+) -> None:
     cwd = payload.get("cwd")
     data = {
         "version": 1,
@@ -115,6 +118,7 @@ def write_status(path: Path, payload: dict, pid: int, status: str, permission: b
         "directory": cwd if isinstance(cwd, str) else "",
         "status": status,
         "permission": permission,
+        "tool": tool,
     }
     STATUS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(STATUS_DIR, 0o700)
@@ -170,7 +174,14 @@ def handle(event: str, payload: dict) -> None:
         if recorded_pid(path) != pid:
             write_status(path, payload, pid, "ready", False)
     elif event in STATUS:
-        write_status(path, payload, host_pid(), *STATUS[event])
+        status, permission = STATUS[event]
+        # A tool call has started and not finished. Nothing is written while it runs, so this
+        # keeps a long one, such as a build, from looking like a turn that ended without an event.
+        # PreToolUse and PostToolUse run the same command, so Codex keeps trusting it.
+        tool = event == "permission" or (
+            event == "tool" and payload.get("hook_event_name") == "PreToolUse"
+        )
+        write_status(path, payload, host_pid(), status, permission, tool)
 
 
 # --- Install and uninstall ---------------------------------------------------------------

@@ -76,7 +76,7 @@ class TestEvents:
             assert flags(home) == expected_flags
         data = status(home)
         assert set(data) == {
-            "version", "pid", "updated", "directory", "status", "permission", "question",
+            "version", "pid", "updated", "directory", "status", "permission", "question", "tool",
         }
         assert data["pid"] == os.getpid() and data["directory"] == "/work/project"
 
@@ -88,6 +88,22 @@ class TestEvents:
 
         run(home, "end", payload=PAYLOAD)
         assert list(folder.iterdir()) == []
+
+    @pytest.mark.parametrize("end,payload", [
+        ("post", PAYLOAD), ("stop", PAYLOAD), ("prompt", PAYLOAD),
+        ("notify", notify("idle_prompt")),
+    ])
+    def test_a_tool_runs_until_it_or_the_turn_ends(self, home, end, payload):
+        run(home, "prompt", payload=PAYLOAD)
+        assert status(home)["tool"] is False
+        run(home, "pre", payload=PAYLOAD)
+        assert status(home)["tool"] is True
+        # An approval, then its notification, comes before the tool runs.
+        for event, sent in (("permission", PAYLOAD), ("notify", notify("permission_prompt"))):
+            run(home, event, payload=sent)
+            assert status(home)["tool"] is True
+        run(home, end, payload=payload)
+        assert status(home)["tool"] is False
 
     def test_question_tool_waits_for_an_answer(self, home):
         asks = {**PAYLOAD, "tool_name": "AskUserQuestion"}

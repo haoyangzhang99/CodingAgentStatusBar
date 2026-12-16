@@ -82,8 +82,14 @@ def test_question_waits_for_an_answer(tmp_path, monkeypatch):
     ({"status": "idle", "age": 30}, True),            # Done for a minute
     ({"status": "idle", "age": 61}, False),
     ({"status": "ready"}, False),                     # Started, nothing to show yet
-    ({"age": 16 * 60}, False),                        # Working with no event for too long
+    ({"age": 16 * 60}, False),                        # Working with no event for too long (no
+                                                      # "tool", as in files from older versions)
     ({"age": 16 * 60, "permission": True}, True),     # Still waiting for the user
+    ({"age": 20 * 60, "tool": True}, True),           # A long tool call, such as a render
+    ({"age": 20 * 60, "tool": False}, False),         # No tool running: the turn ended unseen
+    ({"age": 3 * 60 * 60 - 60, "tool": True}, True),
+    ({"age": 3 * 60 * 60 + 60, "tool": True}, False),  # An interrupted tool can't stay working
+    ({"age": 4 * 60 * 60, "tool": True, "permission": True}, True),
 ])
 def test_recent_sessions_listed_while_app_runs(folder, read, changes, listed):
     write(folder, **changes)
@@ -148,7 +154,7 @@ def test_exited_process_is_ignored(folder, read, monkeypatch):
 @pytest.mark.parametrize("change", [
     {"version": 2}, {"pid": -1}, {"pid": "1"}, {"updated": "now"}, {"updated": float("inf")},
     {"status": "other"}, {"permission": "yes"}, {"question": 1}, {"directory": None},
-    {"asked": "now"}, {"asked": float("nan")},
+    {"asked": "now"}, {"asked": float("nan")}, {"tool": 1},
 ])
 def test_invalid_file_is_ignored(folder, read, change):
     write(folder, **change)

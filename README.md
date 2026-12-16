@@ -169,9 +169,9 @@ again. That also helps if you removed uv's Python.
 | Agent | What it can't show |
 |---|---|
 | Claude Code | After you press Esc, a session shows as working for up to a minute |
-| Codex | A turn that fails shows as working until the next event, for at most 15 minutes |
-| Antigravity | Waiting for an approval shows as working; questions do show |
-| Cursor | Waiting for an approval or an answer shows as working |
+| Codex | A turn that fails shows as working until the next event, for at most 15 minutes (3 hours if a tool was running) |
+| Antigravity | Waiting for an approval shows as working; questions do show. A tool call running over 15 minutes shows as finished |
+| Cursor | Waiting for an approval or an answer shows as working. A tool call running over 15 minutes shows as finished |
 | OpenCode | Only version 2 works; its terminal version is untested |
 
 If Claude Code or Codex runs several tools at once, one finishing can hide another's pending approval.
