@@ -141,7 +141,8 @@ finish() {
     trap '' INT TERM HUP
     if [ "$COMPLETE" = 0 ]; then
         if ! put_back; then
-            echo "Could not put back the previous version. It's in $WORK." >&2
+            echo "Could not put back the previous version. Its files are in $WORK, and its app" >&2
+            echo "is in $OLD_APP if it's not in $APP_DIR." >&2
             WORK=""
         elif [ -d "$APP" ]; then
             echo "The version you had is still installed and still works." >&2
@@ -180,6 +181,11 @@ for folder in "$DATA_HOME"/.coding-agent-status-bar.??????; do
     if [ -d "$DATA_DIR" ] && [ ! -e "$DATA_DIR/.new-${folder##*/}" ] && [ ! -e "$folder/previous" ]; then
         rm -rf "$folder"
     fi
+done
+# A previous app set aside by such an install, unless its files were kept to be put back.
+for old_app in "$APP_DIR/.$EXEC_NAME-previous-".*.app; do
+    folder="$DATA_HOME/${old_app#"$APP_DIR/.$EXEC_NAME-previous-"}"
+    if [ -d "$old_app" ] && [ ! -e "${folder%.app}" ]; then rm -rf "$old_app"; fi
 done
 WORK="$(mktemp -d "$DATA_HOME/.coding-agent-status-bar.XXXXXX")"
 NEW="$WORK/new"

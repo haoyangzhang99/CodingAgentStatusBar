@@ -291,8 +291,14 @@ def test_leftovers_of_a_killed_install_are_removed_unless_they_may_be_needed(hom
     (keep / "previous").mkdir()
     for folder in (stale, keep):
         os.utime(folder, (time.time() - 7200,) * 2)
+    # A previous app set aside by a killed install: needed only while its files are kept.
+    aside = {name: home.path / f"Applications/.CodingAgentStatusBar-previous-{folder.name}.app"
+             for name, folder in (("orphan", share / ".coding-agent-status-bar.zzzzzz"), ("kept", keep))}
+    for app in aside.values():
+        app.mkdir()
     home.install("--no-launch", source=home.data)
     assert not stale.exists() and keep.exists() and recent.exists()
+    assert not aside["orphan"].exists() and aside["kept"].exists()
 
 
 def test_failed_first_install_leaves_nothing(home):
@@ -397,3 +403,97 @@ def test_only_the_app_in_this_home_is_stopped(home, tmp_path):
         for process in processes:
             process.kill()
             process.wait()
+
+
+# --- Putting the previous version back, step by step ---------------------------------------
+# An install can stop anywhere between two renames. These run the installer's own `swap` and
+# `put_back` on each state the folders can be in, and check that the previous version is what's left.
+
+def installer_part(start, end):
+    text = (REPO / "install.sh").read_text()
+    begin = text.index(start)
+    return text[begin:text.index(end, begin)]
+
+
+def put_back(tmp_path, data, app, had_app):
+    """Run put_back on folders made from `data` and `app`: name -> "old", "new" or missing."""
+    root = tmp_path / "share"
+    names = {"data": root / "coding-agent-status-bar", "new": root / "work/new",
+             "aside": root / "work/previous", "app": tmp_path / "Applications/Status.app",
+             "old_app": tmp_path / "Applications/.Status-previous.app"}
+    for name, version in {**data, **app}.items():
+        names[name].mkdir(parents=True)
+        (names[name] / version).touch()
+        if version == "new" and name in ("data", "new", "aside"):
+            (names[name] / ".new-work").touch()
+    functions = tmp_path / "functions.sh"
+    functions.write_text(installer_part("swap() {", "finish() {"))
+    script = f"""
+        set -euo pipefail
+        source {functions}
+        DATA_DIR={names['data']} NEW={names['new']} ASIDE={names['aside']} MARK=.new-work
+        APP={names['app']} OLD_APP={names['old_app']} HAD_APP={int(had_app)} REPLACING=1
+        put_back
+    """
+    subprocess.run(["/bin/bash", "-c", script], check=True, capture_output=True, timeout=30)
+    def version(path):
+        return {p.name for p in path.iterdir()} - {".new-work"} if path.exists() else set()
+    leftovers = [n for n in ("aside", "old_app") if names[n].exists()]
+    return version(names["data"]), version(names["app"]), leftovers
+
+
+@pytest.mark.parametrize("data, expected", [
+    ({"data": "old", "new": "new"}, {"old"}),                  # Before the swap
+    ({"data": "new", "new": "old"}, {"old"}),                  # After it
+    ({"aside": "old", "new": "new"}, {"old"}),                 # Without RENAME_SWAP: set aside
+    ({"aside": "old", "data": "new"}, {"old"}),                # ... and the new one moved in
+    ({"new": "new"}, set()),                                   # First install, before
+    ({"data": "new"}, set()),                                  # ... and after
+])
+def test_put_back_restores_the_files_from_any_step(tmp_path, data, expected):
+    assert put_back(tmp_path, data, {}, had_app=False)[0] == expected
+
+
+@pytest.mark.parametrize("app, had_app, expected", [
+    ({"app": "old"}, True, {"old"}),                           # Not moved yet
+    ({"old_app": "old"}, True, {"old"}),                       # Set aside
+    ({"old_app": "old", "app": "new"}, True, {"old"}),         # ... and the new one moved in
+    ({"app": "new"}, False, set()),                            # First install
+    ({}, False, set()),
+])
+def test_put_back_restores_the_app_from_any_step(tmp_path, app, had_app, expected):
+    _, restored, leftovers = put_back(tmp_path, {"data": "old"}, app, had_app)
+    assert restored == expected and leftovers == []
+
+
+@pytest.mark.parametrize("failing", [1, 2, 3])
+def test_swap_without_rename_swap_never_loses_the_previous_copy(tmp_path, monkeypatch, failing):
+    """On a file system that can't swap, each of the three renames may fail. Whatever is left,
+    put_back finds the previous copy."""
+    code = installer_part("import ctypes, os, sys", "EOF\n}")
+    old, new, aside = tmp_path / "data", tmp_path / "work/new", tmp_path / "work/previous"
+    old.mkdir()
+    (old / "old").touch()
+    new.mkdir(parents=True)
+    (new / "new").touch()
+    (new / ".new-work").touch()
+    fake = type(sys)("ctypes")
+    fake.CDLL = lambda _: type("libc", (), {"renamex_np": staticmethod(lambda *a: -1)})
+    calls, rename = [], os.rename
+
+    def failing_rename(a, b):
+        calls.append(a)
+        if len(calls) == failing:
+            raise OSError("no")
+        rename(a, b)
+
+    monkeypatch.setitem(sys.modules, "ctypes", fake)
+    monkeypatch.setattr(os, "rename", failing_rename)
+    monkeypatch.setattr(sys, "argv", ["swap", str(new), str(old), str(aside)])
+    with pytest.raises(OSError):
+        exec(compile(code, "swap", "exec"), {})
+    monkeypatch.undo()
+    folders = {name: {p.name for p in path.iterdir()} for name, path in
+               (("data", old), ("new", new), ("aside", aside)) if path.exists()}
+    state = {name: "new" if "new" in names else "old" for name, names in folders.items()}
+    assert put_back(tmp_path / "check", state, {}, had_app=False)[0] == {"old"}
