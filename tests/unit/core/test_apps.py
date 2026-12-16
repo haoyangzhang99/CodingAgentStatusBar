@@ -43,8 +43,10 @@ def test_any_location_counts(tmp_path, found):
     lookup.assert_called_once_with("com.anthropic.claudefordesktop")
 
 
-def test_trashed_and_deleted_apps_do_not_count(tmp_path, found):
-    trashed = tmp_path / ".Trash/Claude.app"
+# The second is the Trash of an external drive.
+@pytest.mark.parametrize("trash", [".Trash", ".Trashes/501"])
+def test_trashed_and_deleted_apps_do_not_count(tmp_path, found, trash):
+    trashed = tmp_path / trash / "Claude.app"
     trashed.mkdir(parents=True)
     found()
     assert not apps.is_installed("x")

@@ -1318,6 +1318,21 @@ class TestMonitorLoop:
             "needing attention: 1)"
         )
 
+    def test_session_resumed_in_another_process_redraws(self, mock_dependencies):
+        """Its row would otherwise still bring the old process's app forward."""
+        from coding_agent_status_bar.core.models import HookState, State
+
+        def running_in(pid):
+            session = hook_session()
+            session.pid = pid
+            return HookState(running=True, sessions=[session])
+
+        app = create_app_with_mocks(mock_dependencies)
+        refreshes = self._run(
+            app, [State() for _ in range(3)], claude=[running_in(1), running_in(2), running_in(2)],
+        )
+        assert refreshes == [True, True, False]
+
     def test_title_change_redraws_menu_without_logging(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
         refreshes = self._run(app, [

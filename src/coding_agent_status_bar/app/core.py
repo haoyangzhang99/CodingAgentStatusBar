@@ -102,7 +102,7 @@ def hook_fingerprint(hooks: Optional[HookState]) -> tuple:
         return ()
     return (hooks.running,) + tuple(
         (
-            s.id, s.full_dir, s.status, s.has_pending_ask_user, s.host,
+            s.id, s.full_dir, s.status, s.has_pending_ask_user, s.pid, s.host,
             tuple(t.may_need_permission for t in s.tools),
         )
         for s in hooks.sessions

@@ -34,7 +34,8 @@ def is_installed(bundle_id: str) -> bool:
     urls = AppKit.NSWorkspace.sharedWorkspace().URLsForApplicationsWithBundleIdentifier_(bundle_id)
     return any(
         url.checkResourceIsReachableAndReturnError_(None)[0]
-        and ".Trash" not in url.pathComponents()
+        # An external drive's is called .Trashes.
+        and not {".Trash", ".Trashes"} & set(url.pathComponents())
         for url in urls or []
     )
 
