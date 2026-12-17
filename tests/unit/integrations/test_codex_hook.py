@@ -57,7 +57,9 @@ class TestEvents:
             assert result.returncode == 0 and result.stdout == "" and result.stderr == ""
             data = status(home)
             assert data["status"] == state and data["permission"] is permission
-        assert set(data) == {"version", "pid", "updated", "directory", "status", "permission"}
+        assert set(data) == {
+            "version", "pid", "updated", "directory", "status", "permission", "tool",
+        }
         assert data["pid"] == os.getpid() and data["directory"] == "/work/project"
 
         folder = home / ".config/coding-agent-status-bar/codex"
@@ -68,6 +70,20 @@ class TestEvents:
 
         run(home, "end", payload=PAYLOAD)
         assert list(folder.iterdir()) == []
+
+    @pytest.mark.parametrize("end,name", [
+        ("tool", "PostToolUse"), ("stop", "Stop"), ("stop", "Interrupt"),
+        ("prompt", "UserPromptSubmit"),
+    ])
+    def test_a_tool_runs_until_it_or_the_turn_ends(self, home, end, name):
+        run(home, "prompt", payload=PAYLOAD)
+        assert status(home)["tool"] is False
+        run(home, "tool", payload={**PAYLOAD, "hook_event_name": "PreToolUse"})
+        assert status(home)["tool"] is True
+        run(home, "permission", payload={**PAYLOAD, "hook_event_name": "PermissionRequest"})
+        assert status(home)["tool"] is True
+        run(home, end, payload={**PAYLOAD, "hook_event_name": name})
+        assert status(home)["tool"] is False
 
     def test_interrupt_and_stop_both_end_the_turn(self, home):
         run(home, "permission", payload=PAYLOAD)

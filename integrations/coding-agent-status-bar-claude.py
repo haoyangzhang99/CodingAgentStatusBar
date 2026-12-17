@@ -5,9 +5,9 @@ Claude Code runs this script on its lifecycle events, with the event's JSON on s
     python coding-agent-status-bar-claude.py <start|prompt|pre|permission|post|notify|stop|end>
 
 Each Claude Code session gets one status file in ~/.config/coding-agent-status-bar/claude/ holding
-only its status, project folder, Claude Code's process ID and timestamps: never prompts,
-messages, tool names, tool arguments or output. Hooks never print or block, so Claude Code
-behaves as before. Cursor runs these hooks for its own chats too; those are ignored here and
+only its status, whether a tool is running, project folder, Claude Code's process ID and
+timestamps: never prompts, messages, tool names, tool arguments or output. Hooks never print or
+block, so Claude Code behaves as before. Cursor runs these hooks for its own chats too; those are ignored here and
 reported by the Cursor hooks instead.
 
 `install` and `uninstall` add or remove these hooks in settings.json in $CLAUDE_CONFIG_DIR
@@ -117,7 +117,7 @@ def now_ms() -> int:
 
 def write_status(
     path: Path, payload: dict, pid: int, status: str, permission: bool, question: bool,
-    asked: int | None,
+    asked: int | None, tool: bool = False,
 ) -> None:
     cwd = payload.get("cwd")
     data = {
@@ -128,6 +128,7 @@ def write_status(
         "status": status,
         "permission": permission,
         "question": question,
+        "tool": tool,
     }
     if asked is not None:
         data["asked"] = asked
@@ -190,6 +191,9 @@ def handle(event: str, payload: dict) -> None:
     pid = host_pid()
     permission = previous.get("permission") is True
     question = previous.get("question") is True
+    # A tool call has started and not finished. Nothing is written while it runs, so this keeps a
+    # long one, such as a build, from looking like a turn that ended without an event.
+    tool = previous.get("tool") is True
     asks = payload.get("tool_name") == QUESTION_TOOL
     # When Claude last asked you for something in this turn. It stays after you answer, because
     # Claude Code can report the same request again: a question first as a tool and then as a
@@ -200,11 +204,12 @@ def handle(event: str, payload: dict) -> None:
         asked = None
 
     def write(
-        status: str, permission: bool = False, question: bool = False, asked: int | None = None
+        status: str, permission: bool = False, question: bool = False, asked: int | None = None,
+        tool: bool = False,
     ) -> None:
         if asked is None and (permission or question):
             asked = now_ms()
-        write_status(path, payload, pid, status, permission, question, asked)
+        write_status(path, payload, pid, status, permission, question, asked, tool)
 
     if event == "start":
         # Compaction restarts a session in the middle of a turn; nothing changes for the user.
@@ -221,9 +226,9 @@ def handle(event: str, payload: dict) -> None:
         write("busy", asked=asked)
     elif event == "pre":
         # Other tools, such as a sub-agent's, may run while a request waits for you.
-        write("busy", permission, question or asks, None if asks else asked)
+        write("busy", permission, question or asks, None if asks else asked, tool=True)
     elif event == "permission":
-        write("busy", permission or not asks, question or asks, asked if asks else None)
+        write("busy", permission or not asks, question or asks, asked if asks else None, True)
     elif event == "notify":
         kind = payload.get("notification_type")
         if kind == "idle_prompt":
@@ -233,9 +238,9 @@ def handle(event: str, payload: dict) -> None:
         elif kind == "permission_prompt":
             # Sent a few seconds after the request, so it can arrive once the turn is already over.
             if previous.get("status") != "idle":
-                write("busy", True, question, asked)
+                write("busy", True, question, asked, tool)
         elif kind in ("elicitation_dialog", "elicitation_url_dialog"):
-            write("busy", permission, True)
+            write("busy", permission, True, tool=tool)
     elif event == "stop":
         write("idle")
 

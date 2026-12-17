@@ -108,8 +108,8 @@ can't block or change anything Codex does. The `|| true` matters: if Python can'
 | Codex event | Argument | Status file |
 |---|---|---|
 | `SessionStart` | `start` | Opens the app; writes `ready` unless this Codex process already wrote a status (skipped for `compact`) |
-| `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `prompt`, `tool` | `busy`, approval cleared |
-| `PermissionRequest` | `permission` | `busy`, waiting for approval |
+| `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `prompt`, `tool` | `busy`, approval cleared; `tool` set by `PreToolUse` only |
+| `PermissionRequest` | `permission` | `busy`, waiting for approval, `tool` set |
 | `Stop`, `Interrupt` | `stop` | `idle` |
 | `SessionEnd` | `end` | Deleted |
 
@@ -121,11 +121,13 @@ file mode `0600` in a `0700` directory:
 
 ```json
 {"version": 1, "pid": 1234, "updated": 1790000000000, "directory": "/path/to/project",
- "status": "busy", "permission": false}
+ "status": "busy", "permission": false, "tool": false}
 ```
 
 `pid` is the Codex process that ran the hook (a shell between them is skipped). `status` is
-`ready`, `busy` or `idle`. Files untouched for a day are removed at the next session start.
+`ready`, `busy` or `idle`. `tool` is `true` from `PreToolUse` (or `PermissionRequest`) until the next
+event, so a long tool call keeps showing as working. `PreToolUse` and `PostToolUse` run the same
+command, which Codex trusts by its exact text, so the script tells them apart by `hook_event_name`. Files untouched for a day are removed at the next session start.
 
 `python coding-agent-status-bar-codex.py install` adds one hook group per event to the end of
 `~/.codex/hooks.json`, with a 3-second timeout, and backs the file up once to
@@ -152,9 +154,9 @@ waits for an answer, and `"asked"`, when it last asked you for something in the 
 | Claude Code event | Argument | Status file |
 |---|---|---|
 | `SessionStart` | `start` | Opens the app; writes `ready` unless this Claude Code process already wrote a status (skipped for `compact`) |
-| `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `prompt`, `post` | `busy`, approval and question cleared |
-| `PreToolUse` | `pre` | `busy`, keeping a pending approval or question; `AskUserQuestion` sets the question |
-| `PermissionRequest` | `permission` | `busy`, waiting for approval (or for an answer, for `AskUserQuestion`) |
+| `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `prompt`, `post` | `busy`, approval, question and `tool` cleared |
+| `PreToolUse` | `pre` | `busy`, `tool` set, keeping a pending approval or question; `AskUserQuestion` sets the question |
+| `PermissionRequest` | `permission` | `busy`, `tool` set, waiting for approval (or for an answer, for `AskUserQuestion`) |
 | `Notification` | `notify` | `permission_prompt`: waiting for approval, unless the turn already finished; `elicitation_dialog`, `elicitation_url_dialog`: waiting for an answer; `idle_prompt`: `ready` unless the turn already finished |
 | `Stop`, `StopFailure` | `stop` | `idle` |
 | `SessionEnd` | `end` | Deleted |
@@ -265,7 +267,10 @@ Antigravity status files. It skips malformed files and files whose process has e
 counts as running while its desktop app (`com.openai.codex`, `com.anthropic.claudefordesktop`,
 `com.todesktop.230313mzl4w4u92`, `com.google.antigravity`) is open or any of its status files has a live process. Idle sessions are listed for 60 seconds, `ready` sessions aren't listed,
 and a `busy` session without an event for 15 minutes counts as idle unless it's waiting for an
-approval or an answer. A file is also skipped if its process started after the file was written: then
+approval or an answer, or `"tool": true` says a tool call is running: a long build or render sends
+no event until it ends. Then it counts as idle after 3 hours, because a tool you interrupt can end
+without an event; Claude Code's `idle_prompt` usually clears it a minute later, and a session whose
+process quits is skipped anyway. Files without `tool`, from earlier versions, count as no tool. A file is also skipped if its process started after the file was written: then
 the session's process has exited and another one got its ID. 5 seconds of difference are allowed, for
 clock corrections.
 
