@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -19,6 +23,7 @@ from tools.pycode import (
     detect_dead_code,
     generate_report,
 )
+from tools.pycode import diagnostics
 
 
 # Test fixture: sample Python file
@@ -164,6 +169,47 @@ class TestDiagnostics:
 
         text_result = cast(str, check(str(sample_file), as_json=False))
         assert len(text_result) > 0
+
+
+class TestRuffIsolation:
+    """Lint runs the ruff next to this Python. A child `uv run` would see the tests' throwaway HOME
+    and, under UV_PYTHON_PREFERENCE=only-managed as in CI, download Python there and recreate
+    the project's .venv while other tests run from it."""
+
+    def test_never_runs_uv(self, sample_file: Path, tmp_path: Path, monkeypatch) -> None:
+        marker = tmp_path / "uv-ran"
+        fake = tmp_path / "bin"
+        fake.mkdir()
+        (fake / "uv").write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+        (fake / "uv").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+        monkeypatch.setenv("UV_PYTHON_PREFERENCE", "only-managed")
+        config = Path(sys.prefix) / "pyvenv.cfg"
+        before = config.read_bytes() if config.exists() else None
+
+        issues = cast(list[dict[str, Any]], lint(str(sample_file), as_json=True))
+        assert any(issue.get("code") == "F401" for issue in issues)
+        assert "F401" in cast(str, lint(str(sample_file), as_json=False))
+        check(str(sample_file), as_json=True)
+
+        assert not marker.exists()
+        assert (config.read_bytes() if config.exists() else None) == before
+
+    def test_warnings_on_stderr_stay_out_of_the_json(self, monkeypatch) -> None:
+        issue = {"code": "F401", "message": "`os` imported but unused", "filename": "x.py",
+                 "location": {"row": 1, "column": 1}, "fix": None}
+
+        def run(command, **kwargs):
+            assert command[:3] == [sys.executable, "-m", "ruff"]
+            return subprocess.CompletedProcess(
+                command, 1, stdout=json.dumps([issue]), stderr="warning: something changed\n",
+            )
+
+        monkeypatch.setattr(diagnostics.subprocess, "run", run)
+        [result] = cast(list[dict[str, Any]], lint("x.py", as_json=True))
+        assert (result["code"], result["line"]) == ("F401", 1)
+        # Text output still shows the warning.
+        assert "warning: something changed" in cast(str, lint("x.py", as_json=False))
 
 
 class TestMetrics:

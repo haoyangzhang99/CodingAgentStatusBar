@@ -150,7 +150,10 @@ def launch_app() -> None:
     app = Path.home() / "Applications" / "Coding Agent Status Bar.app"
     # Fall back to the install path if macOS hasn't indexed the app's ID yet.
     subprocess.Popen(
-        ["/bin/sh", "-c", 'open -g -b "$1" || open -g "$2"', "sh", BUNDLE_ID, str(app)],
+        [
+            "/bin/sh", "-c", '/usr/bin/open -g -b "$1" || /usr/bin/open -g "$2"', "sh",
+            BUNDLE_ID, str(app),
+        ],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
@@ -218,10 +221,14 @@ def our_group(event: str) -> dict:
 
 
 def without_ours(groups: list) -> list:
+    """The groups without our handlers. A group that had only ours goes; others stay as they are,
+    also empty ones."""
     result = []
     for group in groups:
         handlers = [h for h in group.get("hooks", []) if not is_ours(h)]
-        if handlers:
+        if len(handlers) == len(group.get("hooks", [])):
+            result.append(group)
+        elif handlers:
             result.append({**group, "hooks": handlers})
     return result
 
@@ -269,12 +276,24 @@ def save_hooks(path: Path, config: dict) -> None:
         legacy.rename(backup)
     if path.exists() and not backup.exists():
         write_private(backup, path.read_bytes(), like=path)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    # Through a symbolic link, such as to a dotfiles folder, so that the link stays.
+    target = Path(os.path.realpath(path))
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
-        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=path)
-        os.replace(temporary, path)
+        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=target)
+        os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def saved(path: Path, config: dict) -> bool:
+    """Save hooks.json, or say why it couldn't be."""
+    try:
+        save_hooks(path, config)
+    except OSError as exc:
+        print(f"Could not write {path} ({exc}); left it unchanged.", file=sys.stderr)
+        return False
+    return True
 
 
 def install() -> int:
@@ -285,7 +304,7 @@ def install() -> int:
         return 0
     try:
         config = load_hooks(HOOKS_FILE)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     hooks = config["hooks"]
@@ -299,8 +318,9 @@ def install() -> int:
         hooks[event] = without_ours(groups) + [our_group(event)]
         changed = True
         replaced = replaced or bool(mine)
+    if changed and not saved(HOOKS_FILE, config):
+        return 1
     if changed:
-        save_hooks(HOOKS_FILE, config)
         if replaced:
             print(f"Updated the Codex hooks in {HOOKS_FILE}.")
             print("Their commands changed, so Codex skips them until you trust them again: "
@@ -324,7 +344,7 @@ def remove_hooks(path: Path) -> int:
         return 0
     try:
         config = load_hooks(path)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {path} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     hooks = config["hooks"]
@@ -337,8 +357,9 @@ def remove_hooks(path: Path) -> int:
                 hooks[event] = groups
             else:
                 del hooks[event]
+    if changed and not saved(path, config):
+        return 1
     if changed:
-        save_hooks(path, config)
         print(f"Removed the Codex hooks from {path}.")
     return 0
 

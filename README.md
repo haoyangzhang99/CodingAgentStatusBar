@@ -29,7 +29,7 @@ waiting for you, while you do something else. **Cursor** and **OpenCode** work t
 You need macOS 12 or later (tested on macOS 26 and 27 with Apple silicon) and the Xcode Command Line
 Tools (`xcode-select --install`).
 
-**With [Homebrew](https://brew.sh)**, once version 1.0 is released:
+**With [Homebrew](https://brew.sh)**:
 
 ```sh
 brew install haoyangzhang99/tap/coding-agent-status-bar
@@ -170,8 +170,8 @@ again. That also helps if you removed uv's Python.
 |---|---|
 | Claude Code | After you press Esc, a session shows as working for up to a minute |
 | Codex | A turn that fails shows as working until the next event, for at most 15 minutes (3 hours if a tool was running) |
-| Antigravity | Waiting for an approval shows as working; questions do show. A tool call running over 15 minutes shows as finished |
-| Cursor | Waiting for an approval or an answer shows as working. A tool call running over 15 minutes shows as finished |
+| Antigravity | Waiting for an approval shows as working; questions do show. During a tool call running over 15 minutes, the session leaves the menu |
+| Cursor | Waiting for an approval or an answer shows as working. During a tool call running over 15 minutes, the session leaves the menu |
 | OpenCode | Only version 2 works; its terminal version is untested |
 
 If Claude Code or Codex runs several tools at once, one finishing can hide another's pending approval.

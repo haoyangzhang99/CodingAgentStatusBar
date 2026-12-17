@@ -1,9 +1,12 @@
 """Tests for sending notifications (ui/notifications.py), with a stand-in for macOS's notification
 center: the real one needs the built app, and would ask you for permission."""
 
+import threading
 from unittest.mock import MagicMock
 
+import Foundation
 import pytest
+from PyObjCTools import AppHelper
 
 from coding_agent_status_bar.core.apps import APPS_BY_KEY
 from coding_agent_status_bar.core.events import DONE, Event
@@ -105,7 +108,20 @@ def test_failing_to_send_is_logged_unless_you_denied_it(center, permission, logg
     assert notifications.error.called is logged
 
 
-def test_delegate_shows_notifications_and_passes_on_clicks(center):
+def click(center, event_id="claude:s"):
+    """Click a notification the way macOS reports it. Returns the completion handler."""
+    delegate = center.setDelegate_.call_args.args[0]
+    response, done = MagicMock(), MagicMock()
+    response.notification().request().identifier.return_value = event_id
+    delegate.userNotificationCenter_didReceiveNotificationResponse_withCompletionHandler_(
+        None, response, done
+    )
+    return done
+
+
+def test_delegate_shows_notifications_and_passes_on_clicks(center, monkeypatch):
+    later = []
+    monkeypatch.setattr(AppHelper, "callAfter", lambda *call: later.append(call))
     clicked = MagicMock()
     Notifier(clicked)
     delegate = center.setDelegate_.call_args.args[0]
@@ -113,13 +129,46 @@ def test_delegate_shows_notifications_and_passes_on_clicks(center):
     delegate.userNotificationCenter_willPresentNotification_withCompletionHandler_(None, None, done)
     done.assert_called_once_with(8 | 16)
 
-    response, done = MagicMock(), MagicMock()
-    response.notification().request().identifier.return_value = "claude:s"
-    delegate.userNotificationCenter_didReceiveNotificationResponse_withCompletionHandler_(
-        None, response, done
-    )
-    clicked.assert_called_once_with("claude:s")
+    done = click(center)
+    # macOS hears back at once; the click itself waits for the main thread.
     done.assert_called_once_with()
+    clicked.assert_not_called()
+    [(function, *arguments)] = later
+    function(*arguments)
+    clicked.assert_called_once_with("claude:s")
+
+
+def test_click_runs_on_the_main_thread(center):
+    """macOS may report a click on another thread, but opening apps and showing an alert must
+    happen on the main one."""
+    threads = []
+    Notifier(lambda event_id: threads.append(threading.current_thread()))
+    called = threading.Event()
+
+    def report():
+        click(center)
+        called.set()
+
+    reporter = threading.Thread(target=report)
+    reporter.start()
+    reporter.join(5)
+    assert called.is_set() and threads == []
+    # What the app's run loop does with the call.
+    for _ in range(50):
+        Foundation.NSRunLoop.currentRunLoop().runUntilDate_(
+            Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.05)
+        )
+        if threads:
+            break
+    assert threads == [threading.main_thread()]
+
+
+def test_failing_click_is_logged(center, monkeypatch):
+    monkeypatch.setattr(AppHelper, "callAfter", lambda function, *arguments: function(*arguments))
+    Notifier(MagicMock(side_effect=RuntimeError("no alert")))
+    done = click(center)
+    done.assert_called_once_with()
+    assert "no alert" in notifications.error.call_args.args[0]
 
 
 def test_real_framework_loads():

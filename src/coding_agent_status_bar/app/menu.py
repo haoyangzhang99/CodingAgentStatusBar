@@ -15,7 +15,7 @@ import rumps
 from ..core.apps import APPS, App
 from ..core.models import Agent, HookState, Instance, State
 from ..core.settings import visible_states
-from ..ui.menu import MenuBuilder, OnSelect, set_menu_symbol
+from ..ui.menu import MenuBuilder, OnSelect, forget, set_menu_symbol
 
 
 class MenuMixin:
@@ -37,6 +37,7 @@ class MenuMixin:
     _refresh_item: rumps.MenuItem
     _settings_item: rumps.MenuItem
     _quit_item: rumps.MenuItem
+    _session_items: list
 
     # Handlers (provided by HandlersMixin; stubs here would override them)
     _on_refresh: Callable[[Any], None]
@@ -58,11 +59,13 @@ class MenuMixin:
         self._quit_item = rumps.MenuItem("Quit", callback=rumps.quit_application, key="q")
         set_menu_symbol(self._quit_item, "power")
 
+        # Rows made by the last build, which the next one replaces.
+        self._session_items: list = [rumps.MenuItem("Loading…", callback=None)]
         # Initial menu
         self.menu = [
             *self._buttons(self._settings),
             None,
-            rumps.MenuItem("Loading…", callback=None),
+            *self._session_items,
             None,
             *self._footer(self._settings),
         ]
@@ -127,3 +130,7 @@ class MenuMixin:
             self.menu.add(None)  # type: ignore[attr-defined]
         for item in self._footer(settings):
             self.menu.add(item)  # type: ignore[attr-defined]
+
+        # The rows are made again each time; without this, every rebuild would keep the old ones.
+        forget(self._session_items)
+        self._session_items = [item for items in sections for item in items]

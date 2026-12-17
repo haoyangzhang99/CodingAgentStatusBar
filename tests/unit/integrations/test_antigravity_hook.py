@@ -204,7 +204,7 @@ def test_launch_opens_app_in_background_unless_turned_off(home, monkeypatch):
     (home / ".config/coding-agent-status-bar/no-autolaunch").unlink()
     module.launch_app()
     args = popen.call_args.args[0]
-    assert args[:2] == ["/bin/sh", "-c"] and "open -g -b" in args[2]
+    assert args[:2] == ["/bin/sh", "-c"] and "/usr/bin/open -g -b" in args[2]
     assert args[4] == "io.github.haoyangzhang99.CodingAgentStatusBar"
     assert popen.call_args.kwargs["start_new_session"] is True
 

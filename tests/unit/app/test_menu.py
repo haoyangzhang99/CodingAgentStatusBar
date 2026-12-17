@@ -186,6 +186,51 @@ def test_headers_are_native_section_headers():
     assert result.returncode == 0, result.stderr
 
 
+def test_rebuilding_the_menu_lets_go_of_the_old_rows():
+    """rumps keeps every item it makes, with its callback and image, in a table that it never
+    cleans up. Each rebuild must remove the rows it replaces, so memory doesn't grow while the app
+    runs. A real menu, so this runs apart from the stand-in for rumps."""
+    import os
+    import subprocess
+
+    script = (
+        "from rumps.rumps import NSApp\n"
+        "from coding_agent_status_bar.app.core import StatusBarApp\n"
+        "from coding_agent_status_bar.core.models import (\n"
+        "    Agent, HookState, Instance, SessionStatus, State, Tool)\n"
+        "StatusBarApp._run_monitor_loop = lambda self: None\n"
+        "app = StatusBarApp()\n"
+        "app._settings = {key: True for key in app._settings}\n"
+        "def agent(name, **kwargs):\n"
+        "    return Agent(id=name, title='T' * 60, dir='p', full_dir='/p',\n"
+        "                 status=SessionStatus.BUSY, host='Terminal', **kwargs)\n"
+        "approval = [Tool(name='Approval required', permission_pending=True)]\n"
+        "app._claude = HookState(running=True, sessions=[\n"
+        "    agent('a', tools=approval), agent('b', has_pending_ask_user=True, ask_user_title='Q')])\n"
+        "app._codex = HookState(running=True)\n"
+        "app._state = State(connected=True, instances=[\n"
+        "    Instance(port=1, agents=[agent('c'), agent('d', parent_id='c')]), Instance(port=2)])\n"
+        "table = NSApp._ns_to_py_and_callback\n"
+        "app._build_menu()\n"
+        "before = len(table)\n"
+        "rows = len(app._session_items)\n"
+        "assert rows >= 10, rows\n"
+        "for _ in range(50):\n"
+        "    app._build_menu()\n"
+        "assert len(table) == before, (before, len(table))\n"
+        "assert len(app._session_items) == rows\n"
+        "# The rows that are showing can still be clicked.\n"
+        "clickable = [i for i in app._session_items if i._menuitem.action() is not None]\n"
+        "assert clickable and all(table[i._menuitem][0] is i for i in clickable)\n"
+        "# Static items, such as Quit, stay.\n"
+        "assert table[app._quit_item._menuitem][0] is app._quit_item\n"
+    )
+    src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src"))
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONPATH": src}, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
 class TestRowClicks:
     def test_row_without_an_app_to_show_is_not_clickable(self, builder):
         state = HookState(running=True, sessions=[make_agent()])

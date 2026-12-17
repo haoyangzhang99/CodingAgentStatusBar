@@ -133,3 +133,37 @@ class PrivateFiles:
         assert {p.name for p in hooks_file.parent.iterdir()} == {
             hooks_file.name, self.backup(hooks_file).name,
         }
+
+    def test_writes_through_a_symbolic_link(self, home, hooks_file, tmp_path):
+        """Such as a file kept in a dotfiles folder: the link stays, and the file it points to
+        changes."""
+        dotfiles = tmp_path / "dotfiles"
+        dotfiles.mkdir()
+        real = dotfiles / hooks_file.name
+        hooks_file.rename(real)
+        hooks_file.symlink_to(real)
+        assert self.run(home, "install").returncode == 0
+        assert hooks_file.is_symlink() and commands(json.loads(real.read_text()))
+        assert self.run(home, "uninstall").returncode == 0
+        assert hooks_file.is_symlink() and not commands(json.loads(real.read_text()))
+        assert [p.name for p in dotfiles.iterdir()] == [real.name]
+
+    @pytest.mark.parametrize("command", ["install", "uninstall"])
+    def test_a_file_that_cannot_be_read_is_reported(self, home, hooks_file, command):
+        hooks_file.unlink()
+        hooks_file.mkdir()
+        result = self.run(home, command)
+        assert result.returncode == 1 and "Traceback" not in result.stderr
+        assert "Could not read" in result.stderr and "left it unchanged" in result.stderr
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+    def test_a_file_that_cannot_be_written_is_reported(self, home, hooks_file):
+        original = hooks_file.read_text()
+        hooks_file.parent.chmod(0o500)
+        try:
+            result = self.run(home, "install")
+        finally:
+            hooks_file.parent.chmod(0o700)
+        assert result.returncode == 1 and "Traceback" not in result.stderr
+        assert "Could not write" in result.stderr and "left it unchanged" in result.stderr
+        assert hooks_file.read_text() == original

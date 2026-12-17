@@ -220,6 +220,18 @@ LIBDIR="$("$PY" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'
 PYVER="$("$PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 VERSION="$("$PY" -c 'import importlib.metadata as m; print(m.version("coding-agent-status-bar"))')"
 [ -f "$LIBDIR/libpython$PYVER.dylib" ] || fail "libpython$PYVER.dylib not found in $LIBDIR."
+# LIBDIR names a patch version, such as cpython-3.12.14-macos-aarch64-none, and so does the library's
+# own install name. With a Python from `uv python install`, the environment uses uv's link for the
+# minor version instead, which `uv python upgrade` moves to the new patch version. The app loads the
+# library from the same place as the environment, so the two always match, and the app keeps
+# starting after the old patch version is removed.
+PYHOME="$(sed -n 's/^home = //p' "$NEW/.venv/pyvenv.cfg")"
+LIBPYTHON="$LIBDIR/libpython$PYVER.dylib"
+if [ -n "$PYHOME" ] && [ "${PYHOME%/bin}/lib/libpython$PYVER.dylib" -ef "$LIBPYTHON" ]; then
+    LIBPYTHON="${PYHOME%/bin}/lib/libpython$PYVER.dylib"
+fi
+LINKED_NAME="$(otool -D "$LIBDIR/libpython$PYVER.dylib" | sed -n 2p)"
+[ -n "$LINKED_NAME" ] || fail "Could not read the install name of $LIBDIR/libpython$PYVER.dylib."
 
 STAGE="$WORK/$APP_NAME.app"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
@@ -261,8 +273,9 @@ plutil -lint -s "$STAGE/Contents/Info.plist" || fail "Generated Info.plist is in
 # Usage: build_launcher <python to run the app with>
 build_launcher() {
     clang -O2 "$NEW/integrations/launcher.m" -o "$STAGE/Contents/MacOS/$EXEC_NAME" \
-        -framework Foundation -I"$INCLUDE" -L"$LIBDIR" -Wl,-rpath,"$LIBDIR" -lpython"$PYVER" \
+        -framework Foundation -I"$INCLUDE" -L"$LIBDIR" -lpython"$PYVER" \
         -DPYTHON_EXECUTABLE="\"$1\"" ${CONFIG_FLAG[@]+"${CONFIG_FLAG[@]}"}
+    install_name_tool -change "$LINKED_NAME" "$LIBPYTHON" "$STAGE/Contents/MacOS/$EXEC_NAME"
     codesign --force --sign - "$STAGE" 2>"$WORK/codesign.log" ||
         fail "Code signing failed: $(cat "$WORK/codesign.log")"
 }
@@ -356,9 +369,10 @@ step "Installing the Claude Code hooks"
 CLAUDE_NEXT="Claude Code: nothing to do. New sessions report their status."
 add_hooks "Claude Code" claude "$CLAUDE_NEXT"
 # Other profiles that already have the hooks, such as ~/.claude-work, so that they move along.
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 for file in "$HOME"/.claude*/settings.json; do
     folder="$(dirname "$file")"
-    if [ "$folder" != "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] &&
+    if [ "$folder" != "${CLAUDE_DIR%/}" ] &&
         grep -qs "status-bar-claude\.py" "$file"; then
         CLAUDE_CONFIG_DIR="$folder" add_hooks "Claude Code" claude "$CLAUDE_NEXT"
     fi

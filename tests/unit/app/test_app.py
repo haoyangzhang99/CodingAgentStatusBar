@@ -225,6 +225,39 @@ def create_app_with_mocks(mock_dependencies, skip_monitor=True):
     return app
 
 
+class Guarded(dict):
+    """A dict that notes each use without the lock that guards it."""
+
+    def __init__(self, lock, unlocked, *args):
+        super().__init__(*args)
+        self._lock, self._unlocked = lock, unlocked
+
+    def _check(self, name):
+        # An assertion here would be caught by the monitor loop, so it's noted instead.
+        if not self._lock.locked():
+            self._unlocked.append(name)
+
+    def __getitem__(self, key):
+        self._check("get")
+        return super().__getitem__(key)
+
+    def get(self, *args):
+        self._check("get")
+        return super().get(*args)
+
+    def __setitem__(self, key, value):
+        self._check("set")
+        super().__setitem__(key, value)
+
+    def pop(self, *args):
+        self._check("pop")
+        return super().pop(*args)
+
+    def __delitem__(self, key):
+        self._check("del")
+        super().__delitem__(key)
+
+
 def get_title(app) -> str:
     """Get app title as string (handles None case for type checker)."""
     return str(app.title) if app.title else ""
@@ -563,6 +596,22 @@ class TestClickToFocus:
 
     def test_idle_row_shows_the_desktop_app(self, app):
         assert self._click(app, None, None) == [["-b", "com.openai.codex"]]
+
+    def test_notification_click_reads_with_the_lock(self, app, tmp_path, monkeypatch):
+        """It runs on the main thread while the monitor thread adds sessions it sent."""
+        from coding_agent_status_bar.core import settings
+
+        monkeypatch.setattr(settings, "settings_file", lambda: tmp_path / "settings.json")
+        unlocked = []
+        gone = self._session()
+        app._show_session = MagicMock()
+        app._notified = Guarded(app._state_lock, unlocked, {"codex:gone": gone})
+        app._turned_on = Guarded(app._state_lock, unlocked)
+        app._on_notification_click("codex:gone")
+        assert app._show_session.call_args.args[1] is gone
+        app._on_setting_changed("notify_done", True)
+        assert "notify_done" in app._turned_on
+        assert unlocked == []
 
     def test_notification_click_does_the_same(self, app):
         from coding_agent_status_bar.core.models import HookState
@@ -1402,6 +1451,33 @@ class TestMonitorLoop:
         ]
         assert len(changes) == 1
 
+    def test_each_reading_drains_its_own_autorelease_pool(self, mock_dependencies):
+        """The loop's thread never ends, so what AppKit autoreleases there, such as when it
+        looks for running apps, is freed only by a pool drained each time round."""
+        import contextlib
+
+        app = create_app_with_mocks(mock_dependencies)
+        depth, entered, inside = [0], [], []
+
+        @contextlib.contextmanager
+        def pool():
+            depth[0] += 1
+            entered.append(1)
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+
+        app._notify = lambda: inside.append(depth[0])
+        with patch("coding_agent_status_bar.app.core.objc.autorelease_pool", pool), \
+             patch("coding_agent_status_bar.app.core.hook_fingerprint",
+                   side_effect=lambda hooks: inside.append(depth[0]) or ()):
+            self._run(app, [self._state("BUSY", 1), RuntimeError("x"), self._state("IDLE", 2)])
+        assert len(entered) == 3
+        # Two readings got as far as their fingerprints and notifications, all in a pool.
+        assert inside == [1] * 10
+        assert depth == [0]
+
     def test_repeated_errors_are_logged_once(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)
         self._run(app, [
@@ -1480,6 +1556,19 @@ class TestNotifications:
             ("claude:ses", "Waiting for your approval in project"),
         ]
         assert app._notifier.send.call_args.args[0].time == now + 500
+
+    def test_switches_and_clicked_sessions_are_read_with_the_lock(self, mock_dependencies):
+        """The monitor thread decides what to send while the main thread changes the switches
+        and reads the sessions it sent, for a click."""
+        app = create_app_with_mocks(mock_dependencies)
+        unlocked = []
+        # _settings is replaced, never changed, so only _turned_on and _notified need checking.
+        app._settings = {**app._settings, "notify_done": True}
+        app._turned_on = Guarded(app._state_lock, unlocked)
+        app._notified = Guarded(app._state_lock, unlocked)
+        assert self._run(app, [], [self._done()]) == [("claude:ses", "Done in project")]
+        assert "claude:ses" in app._notified
+        assert unlocked == []
 
     def test_clicked_sessions_are_remembered_up_to_a_limit(self, mock_dependencies):
         app = create_app_with_mocks(mock_dependencies)

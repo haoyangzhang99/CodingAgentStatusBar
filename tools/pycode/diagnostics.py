@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from dataclasses import dataclass
 
 
@@ -34,15 +35,19 @@ class Diagnostic:
         }
 
 
-def _run_ruff(args: list[str], path: str) -> tuple[str, int]:
+def _run_ruff(args: list[str], path: str) -> tuple[str, str, int]:
     """Run ruff with the given arguments.
 
+    Runs the ruff installed next to this Python, not `uv run ruff`: a child uv can pick another
+    Python and recreate the project's .venv, such as under UV_PYTHON_PREFERENCE=only-managed
+    with a different HOME, as in the tests.
+
     Returns:
-        Tuple of (stdout, return_code)
+        Tuple of (stdout, stderr, return_code)
     """
-    cmd = ["uv", "run", "ruff", *args, path]
+    cmd = [sys.executable, "-m", "ruff", *args, path]
     result = subprocess.run(cmd, capture_output=True, text=True)
-    return result.stdout + result.stderr, result.returncode
+    return result.stdout, result.stderr, result.returncode
 
 
 def lint(path: str, *, as_json: bool = False, fix: bool = False) -> str | list[dict]:
@@ -60,11 +65,11 @@ def lint(path: str, *, as_json: bool = False, fix: bool = False) -> str | list[d
     if fix:
         args.append("--fix")
 
-    output, code = _run_ruff(args, path)
+    output, problems, code = _run_ruff(args, path)
 
     if as_json:
         try:
-            # Ruff outputs JSON array
+            # Ruff outputs a JSON array on stdout; warnings go to stderr.
             issues = json.loads(output) if output.strip() else []
             diagnostics = []
             for issue in issues:
@@ -82,18 +87,18 @@ def lint(path: str, *, as_json: bool = False, fix: bool = False) -> str | list[d
                 diagnostics.append(diag.to_dict())
             return diagnostics
         except json.JSONDecodeError:
-            return [{"error": output}]
+            return [{"error": output + problems}]
 
     # Text output - run without JSON format
     args = ["check"]
     if fix:
         args.append("--fix")
-    output, code = _run_ruff(args, path)
+    output, problems, code = _run_ruff(args, path)
 
     if code == 0:
         return f"No lint issues found in {path}"
 
-    return f"Lint results for {path}:\n{output}"
+    return f"Lint results for {path}:\n{output}{problems}"
 
 
 def check(path: str, *, as_json: bool = False) -> str | dict:
@@ -108,7 +113,8 @@ def check(path: str, *, as_json: bool = False) -> str | dict:
     """
     # Check formatting
     args = ["format", "--check", "--diff"]
-    output, code = _run_ruff(args, path)
+    output, problems, code = _run_ruff(args, path)
+    output += problems
 
     result = {
         "path": path,

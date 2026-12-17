@@ -60,11 +60,20 @@ def load_framework() -> dict:
     return found
 
 
+def clicked(on_click: Callable[[str], None], event_id: str) -> None:
+    """Handle a click on the main thread. An error here must not stop the app."""
+    try:
+        on_click(event_id)
+    except Exception as exc:
+        error(f"Could not handle a notification click: {exc}")
+
+
 def delegate_class() -> Any:
     """An Objective-C class that hears about notifications. As with the Settings window's, a
     reloaded module reuses the first one."""
     import AppKit
     import objc
+    from PyObjCTools import AppHelper
 
     try:
         return objc.lookUpClass(DELEGATE_CLASS)
@@ -82,7 +91,10 @@ def delegate_class() -> Any:
             self, center, response, done
         ):
             try:
-                self.on_click(str(response.notification().request().identifier()))
+                event_id = str(response.notification().request().identifier())
+                # macOS may call this on another thread. The click opens apps and can show an
+                # alert, which only the main thread may do, so it runs there after this returns.
+                AppHelper.callAfter(clicked, self.on_click, event_id)
             finally:
                 done()
 

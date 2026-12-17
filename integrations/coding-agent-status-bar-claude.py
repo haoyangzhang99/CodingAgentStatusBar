@@ -167,7 +167,10 @@ def launch_app() -> None:
     app = Path.home() / "Applications" / "Coding Agent Status Bar.app"
     # Fall back to the install path if macOS hasn't indexed the app's ID yet.
     subprocess.Popen(
-        ["/bin/sh", "-c", 'open -g -b "$1" || open -g "$2"', "sh", BUNDLE_ID, str(app)],
+        [
+            "/bin/sh", "-c", '/usr/bin/open -g -b "$1" || /usr/bin/open -g "$2"', "sh",
+            BUNDLE_ID, str(app),
+        ],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
@@ -311,10 +314,14 @@ def our_group(event: str) -> dict:
 
 
 def without_ours(groups: list) -> list:
+    """The groups without our handlers. A group that had only ours goes; others stay as they are,
+    also empty ones."""
     result = []
     for group in groups:
         handlers = [h for h in group.get("hooks", []) if not is_ours(h)]
-        if handlers:
+        if len(handlers) == len(group.get("hooks", [])):
+            result.append(group)
+        elif handlers:
             result.append({**group, "hooks": handlers})
     return result
 
@@ -362,12 +369,24 @@ def save_settings(path: Path, settings: dict) -> None:
         legacy.rename(backup)
     if path.exists() and not backup.exists():
         write_private(backup, path.read_bytes(), like=path)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    # Through a symbolic link, such as to a dotfiles folder, so that the link stays.
+    target = Path(os.path.realpath(path))
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
-        write_private(temporary, (json.dumps(settings, indent=2) + "\n").encode(), like=path)
-        os.replace(temporary, path)
+        write_private(temporary, (json.dumps(settings, indent=2) + "\n").encode(), like=target)
+        os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def saved(path: Path, settings: dict) -> bool:
+    """Save settings.json, or say why it couldn't be."""
+    try:
+        save_settings(path, settings)
+    except OSError as exc:
+        print(f"Could not write {path} ({exc}); left it unchanged.", file=sys.stderr)
+        return False
+    return True
 
 
 def install() -> int:
@@ -385,7 +404,7 @@ def install() -> int:
         return 0
     try:
         settings = load_settings(SETTINGS_FILE)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {SETTINGS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     hooks = settings.setdefault("hooks", {})
@@ -400,8 +419,8 @@ def install() -> int:
     old_line = is_our_status_line(settings.get("statusLine"))
     if old_line:
         del settings["statusLine"]
-    if changed or old_line:
-        save_settings(SETTINGS_FILE, settings)
+    if (changed or old_line) and not saved(SETTINGS_FILE, settings):
+        return 1
     if old_line:
         print(f"Removed the old usage status line from {SETTINGS_FILE}.")
     if changed:
@@ -426,7 +445,7 @@ def clean_settings(path: Path, hooks: bool = True) -> int:
         return 0
     try:
         settings = load_settings(path)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {path} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     removed = []
@@ -445,8 +464,9 @@ def clean_settings(path: Path, hooks: bool = True) -> int:
     if is_our_status_line(settings.get("statusLine")):
         del settings["statusLine"]
         removed.append("old usage status line")
+    if removed and not saved(path, settings):
+        return 1
     if removed:
-        save_settings(path, settings)
         for what in removed:
             print(f"Removed the {what} from {path}.")
     return 0

@@ -201,6 +201,9 @@ function statusBarBridge(ctx) {
     }
     // A finished run can't still be waiting for an answer.
     if (ENDED.has(event.type)) {
+      // A run that started before the plugin saw this session, such as while it was reconnecting,
+      // still finished.
+      if (session.status === "ready") session.finished = Date.now();
       settle(session);
       session.status = "idle";
       session.questions.clear();
