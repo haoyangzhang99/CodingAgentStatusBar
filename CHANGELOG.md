@@ -8,6 +8,9 @@ The first release.
   you, with Cursor and OpenCode as optional extras. One agent that needs you is named, such as
   `Claude: approval`.
 - Lists each session in a dropdown. Clicking one brings forward the app it runs in.
+- Can send macOS notifications, off by default: one switch for approvals and questions, one for
+  finished sessions. Clicking one brings forward the app the session runs in.
+- Keeps a Claude Code or Codex session shown as working while a long command runs, for up to 3 hours.
 - Has a Settings window to choose which agents to show, to launch the app at login, and to open it
   when an agent starts.
 - Runs from its own folder, `~/.local/share/coding-agent-status-bar`, so you can delete the folder you
