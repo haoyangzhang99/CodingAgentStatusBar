@@ -168,8 +168,8 @@ again. That also helps if you removed uv's Python.
 
 | Agent | What it can't show |
 |---|---|
-| Claude Code | After you press Esc, a session shows as working for up to a minute |
-| Codex | A turn that fails shows as working until the next event, for at most 15 minutes (3 hours if a tool was running) |
+| Claude Code | After you press Esc, a session shows as working for up to a minute. A background command or sub-agent shows as working for at most 3 hours after the turn ends |
+| Codex | A turn that fails shows as working until the next event, for at most 15 minutes (3 hours if a tool was running). Background terminals don't keep a session working |
 | Antigravity | Waiting for an approval shows as working; questions do show. During a tool call running over 15 minutes, the session leaves the menu |
 | Cursor | Waiting for an approval or an answer shows as working. During a tool call running over 15 minutes, the session leaves the menu |
 | OpenCode | Only version 2 works; its terminal version is untested |

@@ -77,6 +77,7 @@ class TestEvents:
         data = status(home)
         assert set(data) == {
             "version", "pid", "updated", "directory", "status", "permission", "question", "tool",
+            "background",
         }
         assert data["pid"] == os.getpid() and data["directory"] == "/work/project"
 
@@ -176,6 +177,59 @@ class TestEvents:
         before = status(home)
         run(home, "notify", payload=notify(kind))
         assert status(home) == before
+
+    def test_background_task_keeps_the_session_working(self, home):
+        """A command run with run_in_background, such as a render, outlives the turn. Claude Code
+        starts a new turn when it ends, and that turn's Stop lists no running task."""
+        task = {"id": "b1", "type": "shell", "status": "running", "command": "secret command"}
+        stop = {**PAYLOAD, "hook_event_name": "Stop", "background_tasks": [task]}
+        run(home, "prompt", payload=PAYLOAD)
+        run(home, "stop", payload=stop)
+        assert flags(home) == ("busy", False, False) and status(home)["background"] is True
+        assert "secret" not in json.dumps(status(home))
+        # A background sub-agent's tools run in the same session; they keep it working.
+        for event in ("pre", "post"):
+            run(home, event, payload={**PAYLOAD, "agent_id": "a1"})
+            assert flags(home) == ("busy", False, False) and status(home)["background"] is True
+        # Claude waits for you meanwhile, and a late approval notice belongs to the ended turn.
+        for kind in ("idle_prompt", "permission_prompt"):
+            run(home, "notify", payload=notify(kind))
+            assert flags(home) == ("busy", False, False)
+        # The task's end wakes Claude with a new turn.
+        run(home, "prompt", payload=PAYLOAD)
+        assert flags(home) == ("busy", False, False) and status(home)["background"] is False
+        run(home, "stop", payload={**stop, "background_tasks": []})
+        assert flags(home) == ("idle", False, False) and status(home)["background"] is False
+
+    @pytest.mark.parametrize("tasks", [
+        [{"id": "b1", "type": "shell", "status": "completed"}],
+        [{"id": "a1", "type": "subagent", "status": "killed"}],
+        "running", [None, "running"], None,
+    ])
+    def test_stop_without_running_background_tasks_is_done(self, home, tasks):
+        run(home, "prompt", payload=PAYLOAD)
+        run(home, "stop", payload={**PAYLOAD, "background_tasks": tasks})
+        assert flags(home) == ("idle", False, False) and status(home)["background"] is False
+
+    def test_any_running_background_task_counts(self, home):
+        tasks = [
+            {"id": "b1", "type": "shell", "status": "completed"},
+            {"id": "a1", "type": "subagent", "status": "running"},
+        ]
+        run(home, "stop", payload={**PAYLOAD, "background_tasks": tasks})
+        assert flags(home) == ("busy", False, False) and status(home)["background"] is True
+
+    def test_new_process_forgets_background_tasks(self, home):
+        tasks = [{"id": "b1", "type": "shell", "status": "running"}]
+        folder = home / ".config/coding-agent-status-bar/claude"
+        folder.mkdir()
+        (folder / "abc-123.json").write_text(json.dumps(
+            {"pid": 1, "status": "busy", "background": True}
+        ))
+        run(home, "start", payload={**PAYLOAD, "source": "resume"})
+        assert flags(home) == ("ready", False, False) and status(home)["background"] is False
+        run(home, "stop", payload={**PAYLOAD, "background_tasks": tasks})
+        assert status(home)["background"] is True
 
     def test_failed_turn_ends_like_stop(self, home):
         run(home, "prompt", payload=PAYLOAD)

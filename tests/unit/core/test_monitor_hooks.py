@@ -90,6 +90,8 @@ def test_question_waits_for_an_answer(tmp_path, monkeypatch):
     ({"age": 3 * 60 * 60 - 60, "tool": True}, True),
     ({"age": 3 * 60 * 60 + 60, "tool": True}, False),  # An interrupted tool can't stay working
     ({"age": 4 * 60 * 60, "tool": True, "permission": True}, True),
+    ({"age": 20 * 60, "background": True}, True),     # A background render after the turn ended
+    ({"age": 3 * 60 * 60 + 60, "background": True}, False),  # Not stuck working forever
 ])
 def test_recent_sessions_listed_while_app_runs(folder, read, changes, listed):
     write(folder, **changes)
@@ -155,6 +157,7 @@ def test_exited_process_is_ignored(folder, read, monkeypatch):
     {"version": 2}, {"pid": -1}, {"pid": "1"}, {"updated": "now"}, {"updated": float("inf")},
     {"status": "other"}, {"permission": "yes"}, {"question": 1}, {"directory": None},
     {"asked": "now"}, {"asked": float("nan")}, {"tool": 1},
+    {"background": "yes"},
 ])
 def test_invalid_file_is_ignored(folder, read, change):
     write(folder, **change)

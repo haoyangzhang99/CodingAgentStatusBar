@@ -154,11 +154,12 @@ waits for an answer, and `"asked"`, when it last asked you for something in the 
 | Claude Code event | Argument | Status file |
 |---|---|---|
 | `SessionStart` | `start` | Opens the app; writes `ready` unless this Claude Code process already wrote a status (skipped for `compact`) |
-| `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` | `prompt`, `post` | `busy`, approval, question and `tool` cleared |
+| `UserPromptSubmit` | `prompt` | `busy`, approval, question, `tool` and `background` cleared |
+| `PostToolUse`, `PostToolUseFailure` | `post` | `busy`, approval, question and `tool` cleared |
 | `PreToolUse` | `pre` | `busy`, `tool` set, keeping a pending approval or question; `AskUserQuestion` sets the question |
 | `PermissionRequest` | `permission` | `busy`, `tool` set, waiting for approval (or for an answer, for `AskUserQuestion`) |
 | `Notification` | `notify` | `permission_prompt`: waiting for approval, unless the turn already finished; `elicitation_dialog`, `elicitation_url_dialog`: waiting for an answer; `idle_prompt`: `ready` unless the turn already finished |
-| `Stop`, `StopFailure` | `stop` | `idle` |
+| `Stop`, `StopFailure` | `stop` | `idle`, or `busy` with `background` set while `background_tasks` lists a task that is `running` |
 | `SessionEnd` | `end` | Deleted |
 
 `PreToolUse` keeps pending flags because a sub-agent's tools can start while the main session waits
@@ -168,6 +169,13 @@ few seconds later, when a parallel tool may have cleared the flag. Those keep th
 report, so the app doesn't announce the same wait twice. Pressing Esc fires no event, so
 `idle_prompt`, which Claude Code sends about a minute after a turn ends, clears interrupted turns;
 it never resets a `Done` that is already showing.
+
+A background task, such as a command run with `run_in_background` or a background sub-agent, can
+outlive the turn. `Stop` lists those in `background_tasks`, so the session stays `busy` with
+`"background": true`. When the last one ends, Claude Code starts a new turn to report it, and that
+turn's `Stop` writes `idle`. Only `UserPromptSubmit`, `Stop` and a new process clear `background`.
+While it is set, the turn has ended, so `idle_prompt` and a late `permission_prompt` change nothing.
+Only each task's `status` is read, never its command or description.
 
 `install` adds one hook group per event to the end of the `hooks` object in
 `~/.claude/settings.json`, keeping every other setting and the file's permissions, and backs the
@@ -268,9 +276,10 @@ counts as running while its desktop app (`com.openai.codex`, `com.anthropic.clau
 `com.todesktop.230313mzl4w4u92`, `com.google.antigravity`) is open or any of its status files has a live process. Idle sessions are listed for 60 seconds, `ready` sessions aren't listed,
 and a `busy` session without an event for 15 minutes counts as idle unless it's waiting for an
 approval or an answer, or `"tool": true` says a tool call is running: a long build or render sends
-no event until it ends. Then it counts as idle after 3 hours, because a tool you interrupt can end
+no event until it ends. Claude Code's `"background": true`, for a background task that outlives the
+turn, counts the same way. Then it counts as idle after 3 hours, because a tool you interrupt can end
 without an event; Claude Code's `idle_prompt` usually clears it a minute later, and a session whose
-process quits is skipped anyway. Files without `tool`, from earlier versions, count as no tool. A file is also skipped if its process started after the file was written: then
+process quits is skipped anyway. Files without `tool` or `background`, from earlier versions, count as neither. A file is also skipped if its process started after the file was written: then
 the session's process has exited and another one got its ID. 5 seconds of difference are allowed, for
 clock corrections.
 
