@@ -5,7 +5,7 @@ Claude Code runs this script on its lifecycle events, with the event's JSON on s
     python coding-agent-status-bar-claude.py <start|prompt|pre|permission|post|notify|stop|end>
 
 Each Claude Code session gets one status file in ~/.config/coding-agent-status-bar/claude/ holding
-only its status, whether a tool is running, project folder, Claude Code's process ID and
+only its status, whether a tool or background task is running, project folder, Claude Code's process ID and
 timestamps: never prompts, messages, tool names, tool arguments or output. Hooks never print or
 block, so Claude Code behaves as before. Cursor runs these hooks for its own chats too; those are ignored here and
 reported by the Cursor hooks instead.
@@ -117,7 +117,7 @@ def now_ms() -> int:
 
 def write_status(
     path: Path, payload: dict, pid: int, status: str, permission: bool, question: bool,
-    asked: int | None, tool: bool = False,
+    asked: int | None, tool: bool = False, background: bool = False,
 ) -> None:
     cwd = payload.get("cwd")
     data = {
@@ -129,6 +129,7 @@ def write_status(
         "permission": permission,
         "question": question,
         "tool": tool,
+        "background": background,
     }
     if asked is not None:
         data["asked"] = asked
@@ -176,6 +177,16 @@ def launch_app() -> None:
     )
 
 
+def background_running(payload: dict) -> bool:
+    """Whether Stop lists a background task that still runs, such as a command started with
+    run_in_background or a background sub-agent. Claude Code wakes Claude when one ends, so
+    another turn, and another Stop, follows."""
+    tasks = payload.get("background_tasks")
+    return isinstance(tasks, list) and any(
+        isinstance(task, dict) and task.get("status") == "running" for task in tasks
+    )
+
+
 def run_by_cursor(payload: dict) -> bool:
     """Cursor also runs Claude Code's hooks for its own chats; its hooks report those."""
     return "cursor_version" in payload or bool(os.environ.get("CURSOR_VERSION"))
@@ -197,6 +208,9 @@ def handle(event: str, payload: dict) -> None:
     # A tool call has started and not finished. Nothing is written while it runs, so this keeps a
     # long one, such as a build, from looking like a turn that ended without an event.
     tool = previous.get("tool") is True
+    # The last turn ended while background tasks still ran, and no new turn has started. The
+    # session keeps working until the turn that Claude Code starts when the last one ends.
+    background = previous.get("background") is True
     asks = payload.get("tool_name") == QUESTION_TOOL
     # When Claude last asked you for something in this turn. It stays after you answer, because
     # Claude Code can report the same request again: a question first as a tool and then as a
@@ -208,11 +222,11 @@ def handle(event: str, payload: dict) -> None:
 
     def write(
         status: str, permission: bool = False, question: bool = False, asked: int | None = None,
-        tool: bool = False,
+        tool: bool = False, background: bool = background,
     ) -> None:
         if asked is None and (permission or question):
             asked = now_ms()
-        write_status(path, payload, pid, status, permission, question, asked, tool)
+        write_status(path, payload, pid, status, permission, question, asked, tool, background)
 
     if event == "start":
         # Compaction restarts a session in the middle of a turn; nothing changes for the user.
@@ -222,9 +236,9 @@ def handle(event: str, payload: dict) -> None:
         launch_app()
         # Keep a status this process already wrote; replace one left by an earlier process.
         if previous.get("pid") != pid:
-            write("ready")
+            write("ready", background=False)
     elif event == "prompt":
-        write("busy")
+        write("busy", background=False)
     elif event == "post":
         write("busy", asked=asked)
     elif event == "pre":
@@ -236,16 +250,17 @@ def handle(event: str, payload: dict) -> None:
         kind = payload.get("notification_type")
         if kind == "idle_prompt":
             # Pressing Esc ends a turn without an event; this arrives a minute later.
-            if previous.get("status") != "idle":
+            if previous.get("status") != "idle" and not background:
                 write("ready")
         elif kind == "permission_prompt":
             # Sent a few seconds after the request, so it can arrive once the turn is already over.
-            if previous.get("status") != "idle":
+            if previous.get("status") != "idle" and not background:
                 write("busy", True, question, asked, tool)
         elif kind in ("elicitation_dialog", "elicitation_url_dialog"):
             write("busy", permission, True, tool=tool)
     elif event == "stop":
-        write("idle")
+        running = background_running(payload)
+        write("busy" if running else "idle", background=running)
 
 
 # --- Install and uninstall ---------------------------------------------------------------

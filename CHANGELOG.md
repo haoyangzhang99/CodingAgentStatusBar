@@ -11,6 +11,8 @@ The first release.
 - Can send macOS notifications, off by default: one switch for approvals and questions, one for
   finished sessions. Clicking one brings forward the app the session runs in.
 - Keeps a Claude Code or Codex session shown as working while a long command runs, for up to 3 hours.
+- Keeps a Claude Code session shown as working while a background command or sub-agent runs after
+  the turn ends, for up to 3 hours. Done, and its notification, come when the last one ends.
 - Has a Settings window to choose which agents to show, to launch the app at login, and to open it
   when an agent starts.
 - Runs from its own folder, `~/.local/share/coding-agent-status-bar`, so you can delete the folder you
