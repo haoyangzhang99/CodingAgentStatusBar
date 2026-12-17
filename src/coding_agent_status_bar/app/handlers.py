@@ -32,6 +32,7 @@ class HandlersMixin:
     _state_lock: threading.Lock
     _notifier: Notifier
     _turned_on: dict[str, float]
+    _notified: dict[str, Agent]
     # Provided by MenuMixin and StatusBarApp; stubs here would override them.
     _build_menu: Callable[[], None]
     _update_title: Callable[[], None]
@@ -75,10 +76,9 @@ class HandlersMixin:
         app = APPS_BY_KEY.get(key)
         if app is None:
             return
-        session = next(
-            (s for s in self._sessions_by_app()[key] if s.id == session_id),
-            self._notified.get(event_id),
-        )
+        with self._state_lock:
+            gone = self._notified.get(event_id)
+        session = next((s for s in self._sessions_by_app()[key] if s.id == session_id), gone)
         self._show_session(app, session)
 
     def _on_refresh(self, _):
@@ -132,9 +132,9 @@ class HandlersMixin:
             elif key == "auto_launch":
                 set_auto_launch(enabled)
             else:
-                if enabled:
-                    self._turned_on[key] = time.time() * 1000
                 with self._state_lock:
+                    if enabled:
+                        self._turned_on[key] = time.time() * 1000
                     self._choices = choose(self._choices, key, enabled, self._installed)
                     self._settings = current_settings(self._choices, self._installed)
                 save_choices(self._choices)

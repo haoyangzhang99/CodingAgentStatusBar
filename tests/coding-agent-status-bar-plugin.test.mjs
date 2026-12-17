@@ -229,6 +229,17 @@ if (!process.env.MONITOR_PLUGIN_TEST_CHILD) {
     assert.deepEqual(await times(), [undefined, undefined]);
   });
 
+  test("a run that ends before its start was seen still finished, once", async (t) => {
+    // Such as a run that started while the plugin was reconnecting.
+    const { stream } = await setup(t, directory, { s: { title: "Running" } });
+    await send(t, stream, event("session.execution.succeeded", { sessionID: "s" }));
+    const [session] = (await snapshot()).sessions;
+    assert.deepEqual([session.status, typeof session.finished], ["idle", "number"]);
+    await advance(t, 4_000);
+    await send(t, stream, event("session.execution.failed", { sessionID: "s" }));
+    assert.equal((await snapshot()).sessions[0].finished, session.finished);
+  });
+
   test("retains finished sessions for 60 seconds and looks them up again when they return", async (t) => {
     const { stream, state } = await setup(t, directory, { s: { title: "Looked up" } });
     await send(t, stream, created("s", { title: "Created" }), event("session.execution.succeeded", { sessionID: "s" }));

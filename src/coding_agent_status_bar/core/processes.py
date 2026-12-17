@@ -20,6 +20,17 @@ MAX_DEPTH = 64
 CLOCK_SLACK = 5_000
 
 
+# int sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen).
+# Without argtypes, ctypes would pass the last argument as a 32-bit int, not a size_t.
+_libc = ctypes.CDLL(None, use_errno=True)
+_sysctl = _libc.sysctl
+_sysctl.argtypes = [
+    ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t,
+]
+_sysctl.restype = ctypes.c_int
+
+
 @dataclass(frozen=True)
 class Process:
     parent: int
@@ -36,12 +47,11 @@ class Host:
 
 def process_info(pid: int) -> Optional[Process]:
     """A process's parent and start time, or None if it has exited."""
-    libc = ctypes.CDLL(None, use_errno=True)
     name = (ctypes.c_int * 4)(*KERN_PROC_PID, pid)
     buffer = ctypes.create_string_buffer(KINFO_SIZE)
     size = ctypes.c_size_t(KINFO_SIZE)
     # For an unknown process it succeeds without filling anything in.
-    if libc.sysctl(name, 4, buffer, ctypes.byref(size), None, 0) != 0 or size.value != KINFO_SIZE:
+    if _sysctl(name, 4, buffer, ctypes.byref(size), None, 0) != 0 or size.value != KINFO_SIZE:
         return None
     seconds, microseconds = struct.unpack_from("<qi", buffer, START_OFFSET)
     [parent] = struct.unpack_from("<i", buffer, PARENT_OFFSET)

@@ -137,7 +137,10 @@ def launch_app() -> None:
     app = Path.home() / "Applications" / "Coding Agent Status Bar.app"
     # Fall back to the install path if macOS hasn't indexed the app's ID yet.
     subprocess.Popen(
-        ["/bin/sh", "-c", 'open -g -b "$1" || open -g "$2"', "sh", BUNDLE_ID, str(app)],
+        [
+            "/bin/sh", "-c", '/usr/bin/open -g -b "$1" || /usr/bin/open -g "$2"', "sh",
+            BUNDLE_ID, str(app),
+        ],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
@@ -235,12 +238,24 @@ def save_hooks(config: dict) -> None:
     backup = HOOKS_FILE.with_name(HOOKS_FILE.name + BACKUPS[0])
     if HOOKS_FILE.exists() and not backup.exists():
         write_private(backup, HOOKS_FILE.read_bytes(), like=HOOKS_FILE)
-    temporary = HOOKS_FILE.with_name(f"{HOOKS_FILE.name}.{os.getpid()}.tmp")
+    # Through a symbolic link, such as to a dotfiles folder, so that the link stays.
+    target = Path(os.path.realpath(HOOKS_FILE))
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
-        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=HOOKS_FILE)
-        os.replace(temporary, HOOKS_FILE)
+        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=target)
+        os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def saved(config: dict) -> bool:
+    """Save hooks.json, or say why it couldn't be."""
+    try:
+        save_hooks(config)
+    except OSError as exc:
+        print(f"Could not write {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
+        return False
+    return True
 
 
 def install() -> int:
@@ -250,7 +265,7 @@ def install() -> int:
         return 0
     try:
         config = load_hooks()
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     config.setdefault("version", 1)
@@ -262,8 +277,9 @@ def install() -> int:
             continue
         hooks[event] = [h for h in handlers if not is_ours(h)] + [our_hook(event)]
         changed = True
+    if changed and not saved(config):
+        return 1
     if changed:
-        save_hooks(config)
         print(f"Added the Cursor hooks to {HOOKS_FILE}.")
     else:
         print(f"The Cursor hooks in {HOOKS_FILE} are up to date.")
@@ -276,7 +292,7 @@ def uninstall() -> int:
         return 0
     try:
         config = load_hooks()
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     hooks = config.get("hooks", {})
@@ -289,8 +305,9 @@ def uninstall() -> int:
                 hooks[event] = handlers
             else:
                 del hooks[event]
+    if changed and not saved(config):
+        return 1
     if changed:
-        save_hooks(config)
         print(f"Removed the Cursor hooks from {HOOKS_FILE}.")
     return 0
 

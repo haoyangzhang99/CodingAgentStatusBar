@@ -187,6 +187,23 @@ def test_fresh_install_outlives_the_project_folder(home):
     assert sorted(home.ours(work)) == sorted(home.ours(default))
 
 
+def test_app_loads_python_through_the_link_that_follows_upgrades(home):
+    """uv keeps a folder for each Python patch version, such as cpython-3.12.14-macos-aarch64-none,
+    and a link for the minor version that `uv python upgrade` moves to the next one. The
+    environment uses the link, and so must the app, or it stops starting once the old version is
+    removed."""
+    result = home.install("--no-launch", CLAUDE_CONFIG_DIR=f"{home.path}/.claude/")
+    config = (home.data / ".venv/pyvenv.cfg").read_text()
+    [python_home] = [line[len("home = "):] for line in config.splitlines() if line.startswith("home = ")]
+    loads = home.run("/usr/bin/otool", "-L", home.path / EXECUTABLE).stdout
+    [library] = [line.split()[0] for line in loads.splitlines() if "libpython" in line]
+    assert Path(library).parent == Path(python_home).parent / "lib"
+    assert "LC_RPATH" not in home.run("/usr/bin/otool", "-l", home.path / EXECUTABLE).stdout
+    home.check_works()
+    # A trailing slash names the same Claude Code folder, which gets its hooks once.
+    assert "Claude Code hooks in" not in result.stdout
+
+
 def test_upgrade_moves_everything_out_of_the_project_folder(home):
     home.install_from_clone()
     old_plugin = home.path / PLUGIN

@@ -160,7 +160,10 @@ def launch_app() -> None:
     app = Path.home() / "Applications" / "Coding Agent Status Bar.app"
     # Fall back to the install path if macOS hasn't indexed the app's ID yet.
     subprocess.Popen(
-        ["/bin/sh", "-c", 'open -g -b "$1" || open -g "$2"', "sh", BUNDLE_ID, str(app)],
+        [
+            "/bin/sh", "-c", '/usr/bin/open -g -b "$1" || /usr/bin/open -g "$2"', "sh",
+            BUNDLE_ID, str(app),
+        ],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
@@ -279,12 +282,24 @@ def save_hooks(config: dict) -> None:
     if HOOKS_FILE.exists() and not backup.exists():
         write_private(backup, HOOKS_FILE.read_bytes(), like=HOOKS_FILE)
     HOOKS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = HOOKS_FILE.with_name(f"{HOOKS_FILE.name}.{os.getpid()}.tmp")
+    # Through a symbolic link, such as to a dotfiles folder, so that the link stays.
+    target = Path(os.path.realpath(HOOKS_FILE))
+    temporary = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
-        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=HOOKS_FILE)
-        os.replace(temporary, HOOKS_FILE)
+        write_private(temporary, (json.dumps(config, indent=2) + "\n").encode(), like=target)
+        os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def saved(config: dict) -> bool:
+    """Save hooks.json, or say why it couldn't be."""
+    try:
+        save_hooks(config)
+    except OSError as exc:
+        print(f"Could not write {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
+        return False
+    return True
 
 
 def install() -> int:
@@ -296,7 +311,7 @@ def install() -> int:
         return 0
     try:
         config = load_hooks()
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     # Our hook from an older location or under another name is replaced, never duplicated.
@@ -308,7 +323,8 @@ def install() -> int:
     if updated == config:
         print(f"The Antigravity hooks in {HOOKS_FILE} are up to date.")
         return 0
-    save_hooks(updated)
+    if not saved(updated):
+        return 1
     print(f"Added the Antigravity hooks to {HOOKS_FILE}.")
     return 0
 
@@ -319,7 +335,7 @@ def uninstall() -> int:
         return 0
     try:
         config = load_hooks()
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"Could not read {HOOKS_FILE} ({exc}); left it unchanged.", file=sys.stderr)
         return 1
     others = {
@@ -327,7 +343,8 @@ def uninstall() -> int:
         if name != HOOK_NAME and not mentions_us(hook)
     }
     if others != config:
-        save_hooks(others)
+        if not saved(others):
+            return 1
         print(f"Removed the Antigravity hooks from {HOOKS_FILE}.")
     return 0
 

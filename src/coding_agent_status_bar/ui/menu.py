@@ -2,7 +2,7 @@
 Menu Builder - Constructs rumps menu items for Coding Agent Status Bar
 """
 
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Iterable, Optional, Union
 
 import rumps
 
@@ -43,6 +43,19 @@ def tint_yellow(image: Any, size: tuple) -> Any:
     return colored
 
 
+def forget(items: Iterable[Any]) -> None:
+    """Let go of menu items that left the menu. rumps keeps every item it makes, with its
+    callback and image, in a table for clicks, and never removes one."""
+    table = getattr(getattr(rumps, "rumps", None), "NSApp", None)
+    table = getattr(table, "_ns_to_py_and_callback", None)
+    if not isinstance(table, dict):
+        return
+    for item in items:
+        native = getattr(item, "_menuitem", None)
+        if native is not None:
+            table.pop(native, None)
+
+
 def section_header(title: str) -> rumps.MenuItem:
     """A label above a group of rows, in the style macOS uses for that."""
     # Without a callback, rumps shows it as a disabled item, which is the style before macOS 14.
@@ -51,6 +64,8 @@ def section_header(title: str) -> rumps.MenuItem:
         import AppKit
 
         if AppKit.NSMenuItem.respondsToSelector_("sectionHeaderWithTitle:"):
+            # The header can't be clicked, so the item rumps made, and its entry, aren't needed.
+            forget([item])
             item._menuitem = AppKit.NSMenuItem.sectionHeaderWithTitle_(title)
     except Exception:
         pass

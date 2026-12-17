@@ -237,7 +237,7 @@ def test_launch_opens_app_in_background_unless_turned_off(home, monkeypatch):
     (home / ".config/coding-agent-status-bar/no-autolaunch").unlink()
     module.launch_app()
     args = popen.call_args.args[0]
-    assert args[:2] == ["/bin/sh", "-c"] and "open -g -b" in args[2]
+    assert args[:2] == ["/bin/sh", "-c"] and "/usr/bin/open -g -b" in args[2]
     assert args[4] == "io.github.haoyangzhang99.CodingAgentStatusBar"
     assert popen.call_args.kwargs["start_new_session"] is True
 
@@ -462,6 +462,20 @@ class TestConfigFolders:
 
 def test_hooks_and_status_files_follow_xdg_config_home(home):
     check_xdg_config_home(home, run, "claude", "prompt", PAYLOAD, home / ".claude/settings.json")
+
+
+def test_other_empty_groups_stay(home):
+    """Groups with no handlers aren't ours to remove, and a file without our hooks isn't
+    rewritten."""
+    path = home / ".claude/settings.json"
+    content = json.dumps({"hooks": {"Stop": [{"hooks": []}], "PreToolUse": [{"matcher": "x"}]}})
+    path.write_text(content)
+    assert run(home, "uninstall").returncode == 0
+    assert path.read_text() == content
+    assert not path.with_name(path.name + ".bak-coding-agent-status-bar").exists()
+    assert run(home, "install").returncode == 0
+    assert run(home, "uninstall").returncode == 0
+    assert json.loads(path.read_text()) == json.loads(content)
 
 
 class TestPrivateFiles(PrivateFiles):

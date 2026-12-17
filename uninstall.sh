@@ -51,9 +51,16 @@ for arg in "$@"; do
     esac
 done
 
+# Wait for it to quit, so it can't write its logs or settings again after they're removed.
 for pid in $(pgrep -f "/Contents/MacOS/$EXEC_NAME" 2>/dev/null || true); do
     case "$(ps -o command= -p "$pid" 2>/dev/null)" in
-        "$APP/Contents/MacOS/$EXEC_NAME"*) kill "$pid" 2>/dev/null || true ;;
+        "$APP/Contents/MacOS/$EXEC_NAME"*)
+            kill "$pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 0.5
+            done
+            ;;
     esac
 done
 

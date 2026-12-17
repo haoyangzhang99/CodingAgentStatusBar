@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Optional
 
+import objc
 import rumps
 
 from ..core.apps import APPS, installed_apps
@@ -197,6 +198,7 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         self._events = EventTracker()
         self._notifier = Notifier(self._on_notification_click)
         # Event ID -> its session, for a notification clicked after the session is gone.
+        # Guarded by _state_lock, like _turned_on.
         self._notified: dict[str, Agent] = {}
         # Setting -> when you last turned it on, in milliseconds since 1970.
         self._turned_on: dict[str, float] = {}
@@ -261,19 +263,23 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
         # report what already happened.
         events = self._events.update((app, s) for app in APPS for s in by_app[app.key])
         for event in events:
-            if self._wants(event):
-                self._notified.pop(event.id, None)
-                self._notified[event.id] = event.agent
-                if len(self._notified) > self.NOTIFIED_LIMIT:
-                    del self._notified[next(iter(self._notified))]
+            # The main thread changes the settings and reads _notified when you click one.
+            with self._state_lock:
+                wanted = self._wants(event)
+                if wanted:
+                    self._notified.pop(event.id, None)
+                    self._notified[event.id] = event.agent
+                    if len(self._notified) > self.NOTIFIED_LIMIT:
+                        del self._notified[next(iter(self._notified))]
+            if wanted:
                 self._notifier.send(event)
 
     def _wants(self, event: Event) -> bool:
-        settings = self._settings
+        """Whether you turned this notification on. Call it with _state_lock held."""
         kind = "notify_attention" if event.kind == ATTENTION else "notify_done"
         return all(
             # It may have happened just before you turned the switch on, since the last reading.
-            settings[key] and not 0 < event.time < self._turned_on.get(key, 0)
+            self._settings[key] and not 0 < event.time < self._turned_on.get(key, 0)
             for key in (event.app.key, kind)
         )
 
@@ -335,54 +341,57 @@ class StatusBarApp(HandlersMixin, MenuMixin, rumps.App):
 
         while self._running:
             start_time = time.monotonic()
-            # Clear before reading, so a click during the read makes the loop read once more.
-            refresh = self._wake.is_set()
-            if refresh:
-                self._wake.clear()
-            try:
-                new_state = read_bridge_state()
-                new_codex = read_codex_state()
-                new_claude = read_claude_state()
-                new_cursor = read_cursor_state()
-                new_antigravity = read_antigravity_state()
-                with self._state_lock:
-                    self._state = new_state
-                    self._codex = new_codex
-                    self._claude = new_claude
-                    self._cursor = new_cursor
-                    self._antigravity = new_antigravity
-                    settings = self._settings
-
-                fingerprint = (
-                    state_fingerprint(new_state),
-                    hook_fingerprint(new_codex),
-                    hook_fingerprint(new_claude),
-                    hook_fingerprint(new_cursor),
-                    hook_fingerprint(new_antigravity),
-                )
-                if fingerprint != last_fingerprint:
-                    last_fingerprint = fingerprint
-                    self._needs_refresh = True
-
-                summary = status_summary(
-                    *visible_states(
-                        settings, new_state, new_codex, new_claude, new_cursor, new_antigravity
-                    )
-                )
-                if summary != last_summary:
-                    last_summary = summary
-                    info(f"Status changed: {summary}")
-                self._notify()
-                last_error = None
+            # This thread never ends, so without a pool of its own every object that AppKit
+            # autoreleases here, such as in app_running() and host_app(), would stay forever.
+            with objc.autorelease_pool():
+                # Clear before reading, so a click during the read makes the loop read once more.
+                refresh = self._wake.is_set()
                 if refresh:
-                    self._needs_refresh = True
-                    self._redraw_soon()
-            except Exception as e:
-                message = f"Monitor error: {e}"
-                # Repeat failures every 2 seconds would flood the log.
-                if message != last_error:
-                    last_error = message
-                    error(message)
+                    self._wake.clear()
+                try:
+                    new_state = read_bridge_state()
+                    new_codex = read_codex_state()
+                    new_claude = read_claude_state()
+                    new_cursor = read_cursor_state()
+                    new_antigravity = read_antigravity_state()
+                    with self._state_lock:
+                        self._state = new_state
+                        self._codex = new_codex
+                        self._claude = new_claude
+                        self._cursor = new_cursor
+                        self._antigravity = new_antigravity
+                        settings = self._settings
+
+                    fingerprint = (
+                        state_fingerprint(new_state),
+                        hook_fingerprint(new_codex),
+                        hook_fingerprint(new_claude),
+                        hook_fingerprint(new_cursor),
+                        hook_fingerprint(new_antigravity),
+                    )
+                    if fingerprint != last_fingerprint:
+                        last_fingerprint = fingerprint
+                        self._needs_refresh = True
+
+                    summary = status_summary(
+                        *visible_states(
+                            settings, new_state, new_codex, new_claude, new_cursor, new_antigravity
+                        )
+                    )
+                    if summary != last_summary:
+                        last_summary = summary
+                        info(f"Status changed: {summary}")
+                    self._notify()
+                    last_error = None
+                    if refresh:
+                        self._needs_refresh = True
+                        self._redraw_soon()
+                except Exception as e:
+                    message = f"Monitor error: {e}"
+                    # Repeat failures every 2 seconds would flood the log.
+                    if message != last_error:
+                        last_error = message
+                        error(message)
 
             elapsed = time.monotonic() - start_time
             self._wake.wait(max(0, self.POLL_INTERVAL - elapsed))
